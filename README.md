@@ -28,6 +28,7 @@ flowchart TD
         MLB["MetalLB<br><small>Load Balancer</small>"]:::platform
         CERT["cert-manager<br><small>Let's Encrypt TLS</small>"]:::platform
         NFS["nfs-provisioner<br><small>Dynamic PVC Storage</small>"]:::platform
+        REBOOT["cluster-daily-reboot<br><small>4AM Safe Rolling Reboot</small>"]:::platform
     end
 
     subgraph Layer4 ["4. Application Workloads"]

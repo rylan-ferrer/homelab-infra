@@ -17,6 +17,7 @@ spec:
       labels:
         app: minecraft-server
     spec:
+      terminationGracePeriodSeconds: 60
       containers:
         - name: minecraft
           image: itzg/minecraft-server:latest

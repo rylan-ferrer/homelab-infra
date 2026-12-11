@@ -1,0 +1,51 @@
+---
+- name: Deploy Automated 4AM Safe Full-Stack Cluster Reboot Orchestrator
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  vars:
+    kubeconfig_path: "~/.kube/config"
+
+  tasks:
+    - name: Create Proxmox reboot credentials Secret in kube-system
+      kubernetes.core.k8s:
+        kubeconfig: "{{ kubeconfig_path }}"
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: proxmox-reboot-credentials
+            namespace: kube-system
+            labels:
+              app.kubernetes.io/name: cluster-daily-reboot
+              app.kubernetes.io/component: reboot-orchestrator
+          type: Opaque
+          stringData:
+            PVE_TOKEN_ID: "{{ vault_pve_reboot_token_id }}"
+            PVE_TOKEN_SECRET: "{{ vault_pve_reboot_token_secret }}"
+
+    - name: Apply Cluster Reboot RBAC
+      kubernetes.core.k8s:
+        kubeconfig: "{{ kubeconfig_path }}"
+        state: present
+        src: "../../../kubernetes/core/cluster-reboot/rbac.yml"
+
+    - name: Apply Cluster Reboot ConfigMaps
+      kubernetes.core.k8s:
+        kubeconfig: "{{ kubeconfig_path }}"
+        state: present
+        src: "../../../kubernetes/core/cluster-reboot/configmap.yml"
+
+    - name: Apply Cloudflared PodDisruptionBudget
+      kubernetes.core.k8s:
+        kubeconfig: "{{ kubeconfig_path }}"
+        state: present
+        src: "../../../kubernetes/core/cluster-reboot/pdb.yml"
+
+    - name: Apply Daily 4AM Cluster Reboot CronJob
+      kubernetes.core.k8s:
+        kubeconfig: "{{ kubeconfig_path }}"
+        state: present
+        src: "../../../kubernetes/core/cluster-reboot/cronjob.yml"

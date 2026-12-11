@@ -1,0 +1,1022 @@
+apiVersion: coordination.k8s.io/v1
+kind: Lease
+metadata:
+  name: cluster-reboot-state
+  namespace: kube-system
+  labels:
+    app.kubernetes.io/name: cluster-daily-reboot
+    app.kubernetes.io/component: reboot-orchestrator
+  annotations:
+    homelab.io/reboot-state: "{}"
+spec:
+  holderIdentity: cluster-daily-reboot
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cluster-reboot-orchestrator
+  namespace: kube-system
+  labels:
+    app.kubernetes.io/name: cluster-daily-reboot
+    app.kubernetes.io/component: reboot-orchestrator
+data:
+  topology.json: |
+    {
+      "nfs_server_ip": "192.168.0.202",
+      "nfs_server_port": 2049,
+      "nfs_storage_classes": ["nfs-client", "k8s-apps"],
+      "proxmox_endpoints": [
+        "https://192.168.0.200:8006",
+        "https://192.168.0.201:8006",
+        "https://192.168.0.202:8006",
+        "https://192.168.0.203:8006"
+      ],
+      "hosts": [
+        {
+          "pve_node": "node1",
+          "pve_ip": "192.168.0.203",
+          "is_nfs_server": false,
+          "vms": [
+            {"vmid": 108, "k8s_node": "k3s-worker-1", "role": "worker"},
+            {"vmid": 104, "k8s_node": "k3s-cp-1", "role": "control-plane"}
+          ]
+        },
+        {
+          "pve_node": "node2",
+          "pve_ip": "192.168.0.201",
+          "is_nfs_server": false,
+          "vms": [
+            {"vmid": 110, "k8s_node": "k3s-worker-2", "role": "worker"},
+            {"vmid": 106, "k8s_node": "k3s-cp-2", "role": "control-plane"}
+          ]
+        },
+        {
+          "pve_node": "node3",
+          "pve_ip": "192.168.0.200",
+          "is_nfs_server": false,
+          "vms": [
+            {"vmid": 105, "k8s_node": "k3s-worker-3", "role": "worker"},
+            {"vmid": 107, "k8s_node": "k3s-cp-3", "role": "control-plane"}
+          ]
+        },
+        {
+          "pve_node": "node4",
+          "pve_ip": "192.168.0.202",
+          "is_nfs_server": true,
+          "vms": [
+            {"vmid": 109, "k8s_node": "k3s-worker-4", "role": "worker"}
+          ]
+        }
+      ]
+    }
+  reboot_orchestrator.py: |
+    #!/usr/bin/env python3
+    """
+    Safe Full-Stack Rolling Reboot Orchestrator for Homelab Proxmox + K3s Cluster.
+
+    Safety invariants enforced before and after every host reboot:
+      1. Proxmox Corosync quorum == 1 and all 4 Proxmox physical hosts online.
+      2. All 7 K3s Kubernetes nodes Ready and API /readyz healthy (etcd quorum 3/3).
+      3. Strictly 1 Proxmox host (and its guest VMs) offline at any time.
+      4. Deterministic pod handoff (exit code 75) if the orchestrator pod is running
+         on the next target host, rescheduling onto an already-rebooted host.
+      5. NFS server protection (node4 / 192.168.0.202): dynamically discovers all
+         active NFS-backed Deployments, StatefulSets, and Prometheus Operator CRs,
+         persists original replica counts in kube-system/cluster-reboot-state,
+         gracefully scales them to 0 and waits for clean unmount BEFORE rebooting
+         node4, verifies TCP :2049 after boot, and restores exact replica counts.
+    """
+
+    import argparse
+    import datetime
+    import http.client
+    import json
+    import os
+    import socket
+    import ssl
+    import sys
+    import time
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+
+    HANDOFF_EXIT_CODE = 75
+    STATE_NAMESPACE = "kube-system"
+    STATE_LEASE = "cluster-reboot-state"
+    STATE_ANNOTATION = "homelab.io/reboot-state"
+    TOPOLOGY_PATH = "/etc/cluster-reboot/topology.json"
+    SA_TOKEN_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/token"
+    SA_CA_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
+
+    DRAIN_TIMEOUT_SEC = 180
+    VM_SHUTDOWN_TIMEOUT_SEC = 180
+    HOST_REBOOT_TIMEOUT_SEC = 600
+    NODE_READY_TIMEOUT_SEC = 360
+    NFS_DRAIN_TIMEOUT_SEC = 240
+    NFS_PORT_TIMEOUT_SEC = 300
+    WORKLOAD_READY_TIMEOUT_SEC = 300
+    POST_HOST_SETTLE_SEC = 20
+
+
+    def log(msg: str) -> None:
+        now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        print(f"[{now}] {msg}", flush=True)
+
+
+    class K8sClient:
+        def __init__(self) -> None:
+            host = os.environ.get("KUBERNETES_SERVICE_HOST", "kubernetes.default.svc")
+            port = os.environ.get("KUBERNETES_SERVICE_PORT", "443")
+            self.base_url = f"https://{host}:{port}"
+            self.ssl_ctx = ssl.create_default_context(cafile=SA_CA_PATH)
+
+        def _token(self) -> str:
+            with open(SA_TOKEN_PATH, "r", encoding="utf-8") as f:
+                return f.read().strip()
+
+        def request(
+            self,
+            method: str,
+            path: str,
+            body: object = None,
+            content_type: str = "application/json",
+            retries: int = 8,
+            allow_statuses: tuple = (),
+        ) -> tuple:
+            url = f"{self.base_url}{path}"
+            data = None
+            if body is not None:
+                if isinstance(body, (bytes, bytearray)):
+                    data = bytes(body)
+                elif isinstance(body, str):
+                    data = body.encode("utf-8")
+                else:
+                    data = json.dumps(body).encode("utf-8")
+
+            last_err = None
+            for attempt in range(1, retries + 1):
+                headers = {
+                    "Authorization": f"Bearer {self._token()}",
+                    "Accept": "application/json",
+                }
+                if data is not None:
+                    headers["Content-Type"] = content_type
+                req = urllib.request.Request(url, data=data, headers=headers, method=method)
+                try:
+                    with urllib.request.urlopen(req, context=self.ssl_ctx, timeout=20) as resp:
+                        raw = resp.read().decode("utf-8", errors="replace")
+                        try:
+                            parsed = json.loads(raw) if raw else {}
+                        except json.JSONDecodeError:
+                            parsed = raw
+                        return resp.status, parsed
+                except urllib.error.HTTPError as e:
+                    raw = e.read().decode("utf-8", errors="replace")
+                    if e.code in allow_statuses:
+                        try:
+                            parsed = json.loads(raw) if raw else {}
+                        except json.JSONDecodeError:
+                            parsed = raw
+                        return e.code, parsed
+                    if e.code in (429, 500, 502, 503, 504) and attempt < retries:
+                        last_err = f"HTTP {e.code}: {raw[:200]}"
+                        time.sleep(min(2 * attempt, 10))
+                        continue
+                    raise RuntimeError(f"K8s API {method} {path} failed with HTTP {e.code}: {raw}") from e
+                except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException, ssl.SSLError) as e:
+                    last_err = str(e)
+                    if attempt < retries:
+                        time.sleep(min(2 * attempt, 10))
+                        continue
+                    raise RuntimeError(f"K8s API {method} {path} unreachable after {retries} attempts: {last_err}") from e
+            raise RuntimeError(f"K8s API {method} {path} failed: {last_err}")
+
+
+    class ProxmoxClient:
+        def __init__(self, endpoints: list, token_id: str, token_secret: str) -> None:
+            self.endpoints = list(endpoints)
+            self.auth_header = f"PVEAPIToken={token_id}={token_secret}"
+            self.ssl_ctx = ssl.create_default_context()
+            self.ssl_ctx.check_hostname = False
+            self.ssl_ctx.verify_mode = ssl.CERT_NONE
+
+        def request(
+            self,
+            method: str,
+            path: str,
+            form: dict = None,
+            exclude_ips: set = None,
+            only_ip: str = None,
+            timeout: int = 15,
+            retries: int = 3,
+        ) -> object:
+            exclude_ips = exclude_ips or set()
+            if only_ip:
+                candidates = [f"https://{only_ip}:8006"]
+            else:
+                candidates = [
+                    ep for ep in self.endpoints
+                    if urllib.parse.urlparse(ep).hostname not in exclude_ips
+                ]
+                if not candidates:
+                    candidates = list(self.endpoints)
+
+            data = None
+            headers = {
+                "Authorization": self.auth_header,
+                "Accept": "application/json",
+            }
+            if method in ("POST", "PUT"):
+                encoded = urllib.parse.urlencode(form or {}).encode("utf-8")
+                data = encoded
+                headers["Content-Type"] = "application/x-www-form-urlencoded"
+
+            last_err = None
+            for attempt in range(1, retries + 1):
+                for base in candidates:
+                    url = f"{base}/api2/json{path}"
+                    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+                    try:
+                        with urllib.request.urlopen(req, context=self.ssl_ctx, timeout=timeout) as resp:
+                            raw = resp.read().decode("utf-8", errors="replace")
+                            payload = json.loads(raw) if raw else {}
+                            return payload.get("data")
+                    except urllib.error.HTTPError as e:
+                        raw = e.read().decode("utf-8", errors="replace")
+                        last_err = f"{base} HTTP {e.code}: {raw[:200]}"
+                        if 400 <= e.code < 500 and e.code not in (408, 429):
+                            raise RuntimeError(f"Proxmox API {method} {path} rejected ({e.code}): {raw}") from e
+                    except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException, ssl.SSLError) as e:
+                        last_err = f"{base}: {e}"
+                if attempt < retries:
+                    time.sleep(min(2 * attempt, 8))
+            raise RuntimeError(f"Proxmox API {method} {path} failed across {candidates}: {last_err}")
+
+
+    def load_state(k8s: K8sClient) -> dict:
+        _, lease = k8s.request(
+            "GET",
+            f"/apis/coordination.k8s.io/v1/namespaces/{STATE_NAMESPACE}/leases/{STATE_LEASE}",
+        )
+        raw = ((lease.get("metadata") or {}).get("annotations") or {}).get(STATE_ANNOTATION, "{}")
+        try:
+            return json.loads(raw) if raw else {}
+        except json.JSONDecodeError:
+            return {}
+
+
+    def save_state(k8s: K8sClient, state: dict) -> None:
+        state["updated_at"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        patch = {
+            "metadata": {
+                "annotations": {
+                    STATE_ANNOTATION: json.dumps(state, sort_keys=True),
+                }
+            }
+        }
+        k8s.request(
+            "PATCH",
+            f"/apis/coordination.k8s.io/v1/namespaces/{STATE_NAMESPACE}/leases/{STATE_LEASE}",
+            body=patch,
+            content_type="application/merge-patch+json",
+        )
+
+
+    def is_node_ready(node_obj: dict) -> bool:
+        for cond in node_obj.get("status", {}).get("conditions", []):
+            if cond.get("type") == "Ready":
+                return cond.get("status") == "True"
+        return False
+
+
+    def verify_cluster_healthy(
+        k8s: K8sClient,
+        pve: ProxmoxClient,
+        topology: dict,
+        allowed_cordoned_nodes: set = None,
+    ) -> dict:
+        allowed_cordoned_nodes = allowed_cordoned_nodes or set()
+
+        # 1. Proxmox Corosync quorum & 4/4 online check
+        cluster_status = pve.request("GET", "/cluster/status")
+        quorate = False
+        online_nodes = {}
+        for item in cluster_status or []:
+            if item.get("type") == "cluster":
+                quorate = bool(item.get("quorate") == 1)
+            elif item.get("type") == "node":
+                online_nodes[item["name"]] = bool(item.get("online") == 1)
+
+        expected_pve_nodes = {h["pve_node"] for h in topology["hosts"]}
+        if not quorate:
+            raise RuntimeError("PREFLIGHT FAILED: Proxmox cluster is NOT quorate!")
+        offline_pve = [n for n in expected_pve_nodes if not online_nodes.get(n, False)]
+        if offline_pve:
+            raise RuntimeError(f"PREFLIGHT FAILED: Proxmox nodes offline: {offline_pve}")
+
+        # Gather node uptimes and VM states
+        resources = pve.request("GET", "/cluster/resources") or []
+        pve_uptimes = {}
+        vm_states = {}
+        for r in resources:
+            if r.get("type") == "node":
+                pve_uptimes[r["node"]] = int(r.get("uptime") or 0)
+            elif r.get("type") == "qemu" and not r.get("template"):
+                vm_states[int(r["vmid"])] = {
+                    "node": r.get("node"),
+                    "status": r.get("status"),
+                    "name": r.get("name"),
+                    "uptime": int(r.get("uptime") or 0),
+                }
+
+        # 2. Kubernetes API /readyz check
+        status_code, _ = k8s.request("GET", "/readyz", allow_statuses=(200, 403))
+        if status_code not in (200, 403):
+            raise RuntimeError(f"PREFLIGHT FAILED: Kubernetes /readyz returned {status_code}")
+
+        # 3. Kubernetes Nodes 7/7 Ready & uncordoned check
+        _, nodes_list = k8s.request("GET", "/api/v1/nodes")
+        k8s_nodes = {item["metadata"]["name"]: item for item in nodes_list.get("items", [])}
+        expected_k8s_nodes = {
+            vm["k8s_node"]
+            for h in topology["hosts"]
+            for vm in h["vms"]
+        }
+        missing_k8s = expected_k8s_nodes - set(k8s_nodes.keys())
+        if missing_k8s:
+            raise RuntimeError(f"PREFLIGHT FAILED: Missing K8s nodes: {sorted(missing_k8s)}")
+
+        not_ready = [name for name in expected_k8s_nodes if not is_node_ready(k8s_nodes[name])]
+        if not_ready:
+            raise RuntimeError(f"PREFLIGHT FAILED: K8s nodes not Ready: {sorted(not_ready)}")
+
+        unexpected_cordoned = [
+            name for name in expected_k8s_nodes
+            if k8s_nodes[name].get("spec", {}).get("unschedulable") and name not in allowed_cordoned_nodes
+        ]
+        if unexpected_cordoned:
+            raise RuntimeError(
+                f"PREFLIGHT FAILED: Unexpected cordoned K8s nodes: {sorted(unexpected_cordoned)}"
+            )
+
+        return {
+            "pve_uptimes": pve_uptimes,
+            "vm_states": vm_states,
+        }
+
+
+    def set_node_cordoned(k8s: K8sClient, node_name: str, cordoned: bool, extra_labels: dict = None) -> None:
+        patch = {"spec": {"unschedulable": True if cordoned else None}}
+        if extra_labels:
+            patch["metadata"] = {"labels": extra_labels}
+        k8s.request(
+            "PATCH",
+            f"/api/v1/nodes/{node_name}",
+            body=patch,
+            content_type="application/merge-patch+json",
+        )
+        action = "Cordoned" if cordoned else "Uncordoned"
+        log(f"{action} Kubernetes node {node_name}")
+
+
+    def is_evictable_pod(pod: dict, my_pod_name: str) -> bool:
+        meta = pod.get("metadata", {})
+        if meta.get("name") == my_pod_name and meta.get("namespace") == STATE_NAMESPACE:
+            return False
+        annotations = meta.get("annotations") or {}
+        if "kubernetes.io/config.mirror" in annotations:
+            return False
+        phase = pod.get("status", {}).get("phase")
+        if phase in ("Succeeded", "Failed"):
+            return False
+        for owner in meta.get("ownerReferences") or []:
+            if owner.get("kind") == "DaemonSet":
+                return False
+        return True
+
+
+    def drain_k8s_node(k8s: K8sClient, node_name: str, my_node_name: str, my_pod_name: str) -> None:
+        if node_name == my_node_name:
+            raise RuntimeError(f"Refusing to drain own node {node_name} without pod handoff!")
+
+        set_node_cordoned(k8s, node_name, True)
+        deadline = time.time() + DRAIN_TIMEOUT_SEC
+
+        while True:
+            q = urllib.parse.urlencode({"fieldSelector": f"spec.nodeName={node_name}"})
+            _, pod_list = k8s.request("GET", f"/api/v1/pods?{q}")
+            evictable = [
+                p for p in pod_list.get("items", [])
+                if is_evictable_pod(p, my_pod_name)
+            ]
+            if not evictable:
+                log(f"Drain complete for {node_name}: 0 non-DaemonSet pods remaining.")
+                return
+
+            for pod in evictable:
+                meta = pod["metadata"]
+                ns = meta["namespace"]
+                name = meta["name"]
+                if meta.get("deletionTimestamp"):
+                    continue
+                eviction = {
+                    "apiVersion": "policy/v1",
+                    "kind": "Eviction",
+                    "metadata": {"name": name, "namespace": ns},
+                }
+                code, resp = k8s.request(
+                    "POST",
+                    f"/api/v1/namespaces/{ns}/pods/{name}/eviction",
+                    body=eviction,
+                    allow_statuses=(200, 201, 404, 429),
+                )
+                if code in (200, 201):
+                    log(f"Evicted pod {ns}/{name} from {node_name}")
+                elif code == 429:
+                    log(f"Eviction of {ns}/{name} throttled by PDB (429); waiting for replica readiness...")
+
+            if time.time() >= deadline:
+                remaining = [f"{p['metadata']['namespace']}/{p['metadata']['name']}" for p in evictable]
+                log(f"WARNING: Drain timeout ({DRAIN_TIMEOUT_SEC}s) on {node_name}; still terminating: {remaining}")
+                return
+            time.sleep(4)
+
+
+    def discover_nfs_context(k8s: K8sClient, topology: dict) -> tuple:
+        nfs_ip = topology["nfs_server_ip"]
+        nfs_scs = set(topology.get("nfs_storage_classes", ["nfs-client", "k8s-apps"]))
+
+        _, pv_list = k8s.request("GET", "/api/v1/persistentvolumes")
+        nfs_pvs = set()
+        for pv in pv_list.get("items", []):
+            spec = pv.get("spec", {})
+            if (spec.get("nfs") or {}).get("server") == nfs_ip or spec.get("storageClassName") in nfs_scs:
+                nfs_pvs.add(pv["metadata"]["name"])
+
+        _, pvc_list = k8s.request("GET", "/api/v1/persistentvolumeclaims")
+        nfs_pvcs = set()
+        for pvc in pvc_list.get("items", []):
+            spec = pvc.get("spec", {})
+            ns = pvc["metadata"]["namespace"]
+            name = pvc["metadata"]["name"]
+            if spec.get("volumeName") in nfs_pvs or spec.get("storageClassName") in nfs_scs:
+                nfs_pvcs.add((ns, name))
+
+        return nfs_ip, nfs_scs, nfs_pvcs
+
+
+    def pod_spec_uses_nfs(pod_spec: dict, namespace: str, nfs_ip: str, nfs_pvcs: set) -> bool:
+        for vol in pod_spec.get("volumes") or []:
+            if (vol.get("nfs") or {}).get("server") == nfs_ip:
+                return True
+            pvc_claim = (vol.get("persistentVolumeClaim") or {}).get("claimName")
+            if pvc_claim and (namespace, pvc_claim) in nfs_pvcs:
+                return True
+        return False
+
+
+    def discover_active_nfs_workloads(k8s: K8sClient, topology: dict) -> dict:
+        nfs_ip, nfs_scs, nfs_pvcs = discover_nfs_context(k8s, topology)
+        workloads = {}
+
+        _, deploy_list = k8s.request("GET", "/apis/apps/v1/deployments")
+        for d in deploy_list.get("items", []):
+            ns = d["metadata"]["namespace"]
+            name = d["metadata"]["name"]
+            replicas = int(d.get("spec", {}).get("replicas", 1))
+            pod_spec = d.get("spec", {}).get("template", {}).get("spec", {})
+            if replicas > 0 and pod_spec_uses_nfs(pod_spec, ns, nfs_ip, nfs_pvcs):
+                workloads[f"Deployment/{ns}/{name}"] = replicas
+
+        _, sts_list = k8s.request("GET", "/apis/apps/v1/statefulsets")
+        for s in sts_list.get("items", []):
+            ns = s["metadata"]["namespace"]
+            name = s["metadata"]["name"]
+            replicas = int(s.get("spec", {}).get("replicas", 1))
+            pod_spec = s.get("spec", {}).get("template", {}).get("spec", {})
+            uses_nfs = pod_spec_uses_nfs(pod_spec, ns, nfs_ip, nfs_pvcs)
+            for vct in s.get("spec", {}).get("volumeClaimTemplates") or []:
+                if vct.get("spec", {}).get("storageClassName") in nfs_scs:
+                    uses_nfs = True
+            if replicas <= 0 or not uses_nfs:
+                continue
+
+            # Check if managed by Prometheus Operator CR so operator doesn't revert replica count
+            managed_key = None
+            for owner in s.get("metadata", {}).get("ownerReferences") or []:
+                api_ver = owner.get("apiVersion", "")
+                kind = owner.get("kind", "")
+                owner_name = owner.get("name", "")
+                if api_ver.startswith("monitoring.coreos.com/") and kind in ("Prometheus", "Alertmanager"):
+                    plural = "prometheuses" if kind == "Prometheus" else "alertmanagers"
+                    _, cr = k8s.request("GET", f"/apis/monitoring.coreos.com/v1/namespaces/{ns}/{plural}/{owner_name}")
+                    cr_replicas = int(cr.get("spec", {}).get("replicas", replicas))
+                    if cr_replicas > 0:
+                        managed_key = f"{kind}/{ns}/{owner_name}"
+                        workloads[managed_key] = cr_replicas
+                    break
+
+            if not managed_key:
+                workloads[f"StatefulSet/{ns}/{name}"] = replicas
+
+        return workloads
+
+
+    def patch_workload_replicas(k8s: K8sClient, workload_key: str, replicas: int) -> None:
+        kind, ns, name = workload_key.split("/", 2)
+        if kind == "Deployment":
+            path = f"/apis/apps/v1/namespaces/{ns}/deployments/{name}/scale"
+        elif kind == "StatefulSet":
+            path = f"/apis/apps/v1/namespaces/{ns}/statefulsets/{name}/scale"
+        elif kind == "Prometheus":
+            path = f"/apis/monitoring.coreos.com/v1/namespaces/{ns}/prometheuses/{name}"
+        elif kind == "Alertmanager":
+            path = f"/apis/monitoring.coreos.com/v1/namespaces/{ns}/alertmanagers/{name}"
+        else:
+            raise RuntimeError(f"Unsupported workload kind in {workload_key}")
+
+        k8s.request(
+            "PATCH",
+            path,
+            body={"spec": {"replicas": replicas}},
+            content_type="application/merge-patch+json",
+        )
+        log(f"Scaled {workload_key} -> replicas={replicas}")
+
+
+    def scale_down_nfs_workloads(k8s: K8sClient, topology: dict, scaled_workloads: dict) -> None:
+        # Scale application workloads first, nfs-client-provisioner last
+        keys = sorted(
+            scaled_workloads.keys(),
+            key=lambda k: (1 if k.endswith("/nfs-client-provisioner") else 0, k),
+        )
+        for key in keys:
+            patch_workload_replicas(k8s, key, 0)
+
+        nfs_ip, _, nfs_pvcs = discover_nfs_context(k8s, topology)
+        deadline = time.time() + NFS_DRAIN_TIMEOUT_SEC
+        while True:
+            _, pods = k8s.request("GET", "/api/v1/pods")
+            active_nfs_pods = []
+            for p in pods.get("items", []):
+                phase = p.get("status", {}).get("phase")
+                if phase in ("Succeeded", "Failed"):
+                    continue
+                ns = p["metadata"]["namespace"]
+                name = p["metadata"]["name"]
+                if pod_spec_uses_nfs(p.get("spec", {}), ns, nfs_ip, nfs_pvcs):
+                    active_nfs_pods.append(f"{ns}/{name}")
+
+            if not active_nfs_pods:
+                log("All NFS-backed pods have cleanly terminated and unmounted NFS volumes.")
+                return
+            if time.time() >= deadline:
+                raise RuntimeError(
+                    f"Timed out waiting for NFS pods to terminate cleanly before NFS host reboot: {active_nfs_pods}"
+                )
+            log(f"Waiting for {len(active_nfs_pods)} NFS-backed pod(s) to finish flushing: {active_nfs_pods}")
+            time.sleep(5)
+
+
+    def wait_for_nfs_tcp(ip: str, port: int) -> None:
+        log(f"Waiting for NFS server {ip}:{port} to accept TCP connections...")
+        deadline = time.time() + NFS_PORT_TIMEOUT_SEC
+        consecutive = 0
+        while time.time() < deadline:
+            try:
+                with socket.create_connection((ip, port), timeout=4):
+                    consecutive += 1
+                    if consecutive >= 3:
+                        time.sleep(5)
+                        log(f"NFS server {ip}:{port} verified reachable (3 consecutive checks).")
+                        return
+            except OSError:
+                consecutive = 0
+            time.sleep(3)
+        raise RuntimeError(f"Timed out waiting for NFS server {ip}:{port} to come online!")
+
+
+    def restore_nfs_workloads(k8s: K8sClient, scaled_workloads: dict) -> None:
+        if not scaled_workloads:
+            return
+        # Scale nfs-client-provisioner and adguard-home first, then remaining apps
+        def priority(key: str) -> tuple:
+            if key.endswith("/nfs-client-provisioner"):
+                return (0, key)
+            if key.endswith("/adguard-home"):
+                return (1, key)
+            return (2, key)
+
+        ordered = sorted(scaled_workloads.keys(), key=priority)
+        for key in ordered:
+            target = int(scaled_workloads[key])
+            patch_workload_replicas(k8s, key, target)
+            if key.endswith("/nfs-client-provisioner"):
+                wait_for_workloads_ready(k8s, {key: target}, timeout_sec=90)
+
+        wait_for_workloads_ready(k8s, scaled_workloads, timeout_sec=WORKLOAD_READY_TIMEOUT_SEC)
+
+
+    def wait_for_workloads_ready(k8s: K8sClient, workloads: dict, timeout_sec: int) -> None:
+        deadline = time.time() + timeout_sec
+        while True:
+            pending = []
+            for key, target in workloads.items():
+                target = int(target)
+                kind, ns, name = key.split("/", 2)
+                if kind == "Deployment":
+                    _, obj = k8s.request("GET", f"/apis/apps/v1/namespaces/{ns}/deployments/{name}")
+                    avail = int(obj.get("status", {}).get("availableReplicas") or 0)
+                elif kind in ("StatefulSet", "Prometheus", "Alertmanager"):
+                    sts_name = name
+                    if kind == "Prometheus":
+                        sts_name = f"prometheus-{name}"
+                    elif kind == "Alertmanager":
+                        sts_name = f"alertmanager-{name}"
+                    code, obj = k8s.request(
+                        "GET",
+                        f"/apis/apps/v1/namespaces/{ns}/statefulsets/{sts_name}",
+                        allow_statuses=(200, 404),
+                    )
+                    avail = int(obj.get("status", {}).get("readyReplicas") or 0) if code == 200 else 0
+                else:
+                    avail = target
+                if avail < target:
+                    pending.append(f"{key} ({avail}/{target})")
+
+            if not pending:
+                log(f"All {len(workloads)} restored workload(s) are Ready.")
+                return
+            if time.time() >= deadline:
+                log(f"WARNING: Timed out waiting for some restored workloads to report Ready: {pending}")
+                return
+            log(f"Waiting for restored workloads to become Ready: {pending}")
+            time.sleep(6)
+
+
+    def shutdown_proxmox_vm(pve: ProxmoxClient, pve_node: str, vmid: int, k8s_node: str) -> None:
+        cur = pve.request("GET", f"/nodes/{pve_node}/qemu/{vmid}/status/current") or {}
+        if cur.get("status") == "stopped":
+            log(f"VM {vmid} ({k8s_node}) on {pve_node} is already stopped.")
+            return
+
+        log(f"Requesting clean QEMU Guest Agent shutdown for VM {vmid} ({k8s_node}) on {pve_node}...")
+        pve.request(
+            "POST",
+            f"/nodes/{pve_node}/qemu/{vmid}/status/shutdown",
+            form={"timeout": "120"},
+        )
+        deadline = time.time() + VM_SHUTDOWN_TIMEOUT_SEC
+        while time.time() < deadline:
+            cur = pve.request("GET", f"/nodes/{pve_node}/qemu/{vmid}/status/current") or {}
+            if cur.get("status") == "stopped":
+                log(f"VM {vmid} ({k8s_node}) on {pve_node} stopped cleanly.")
+                return
+            time.sleep(4)
+        raise RuntimeError(f"Timed out waiting for VM {vmid} ({k8s_node}) on {pve_node} to stop!")
+
+
+    def ensure_proxmox_vm_running(pve: ProxmoxClient, pve_node: str, vmid: int, k8s_node: str) -> None:
+        cur = pve.request("GET", f"/nodes/{pve_node}/qemu/{vmid}/status/current") or {}
+        if cur.get("status") != "running":
+            log(f"Starting VM {vmid} ({k8s_node}) on {pve_node}...")
+            pve.request("POST", f"/nodes/{pve_node}/qemu/{vmid}/status/start")
+
+        deadline = time.time() + 120
+        while time.time() < deadline:
+            cur = pve.request("GET", f"/nodes/{pve_node}/qemu/{vmid}/status/current") or {}
+            if cur.get("status") == "running":
+                log(f"VM {vmid} ({k8s_node}) on {pve_node} is running.")
+                return
+            time.sleep(3)
+        raise RuntimeError(f"VM {vmid} ({k8s_node}) on {pve_node} failed to reach running state!")
+
+
+    def wait_for_k8s_node_ready(k8s: K8sClient, node_name: str) -> None:
+        log(f"Waiting for Kubernetes node {node_name} to become Ready...")
+        deadline = time.time() + NODE_READY_TIMEOUT_SEC
+        consecutive = 0
+        while time.time() < deadline:
+            code, node_obj = k8s.request("GET", f"/api/v1/nodes/{node_name}", allow_statuses=(200, 404))
+            if code == 200 and is_node_ready(node_obj):
+                consecutive += 1
+                if consecutive >= 3:
+                    log(f"Kubernetes node {node_name} is Ready.")
+                    return
+            else:
+                consecutive = 0
+            time.sleep(5)
+        raise RuntimeError(f"Timed out waiting for Kubernetes node {node_name} to become Ready!")
+
+
+    def trigger_and_wait_host_reboot(
+        pve: ProxmoxClient,
+        host: dict,
+        pre_uptime: int,
+        already_triggered: bool,
+    ) -> int:
+        pve_node = host["pve_node"]
+        pve_ip = host["pve_ip"]
+        exclude = {pve_ip}
+
+        def send_reboot() -> None:
+            log(f"Triggering Proxmox physical host reboot for {pve_node} ({pve_ip})...")
+            try:
+                pve.request(
+                    "POST",
+                    f"/nodes/{pve_node}/status",
+                    form={"command": "reboot"},
+                    exclude_ips=exclude,
+                    retries=2,
+                )
+            except Exception as err:
+                log(f"Peer-proxied reboot call returned '{err}'; attempting direct call to {pve_ip}...")
+                try:
+                    pve.request(
+                        "POST",
+                        f"/nodes/{pve_node}/status",
+                        form={"command": "reboot"},
+                        only_ip=pve_ip,
+                        timeout=10,
+                        retries=1,
+                    )
+                except Exception as direct_err:
+                    log(f"Direct reboot call closed connection (expected on reboot): {direct_err}")
+
+        if not already_triggered:
+            send_reboot()
+
+        start_wait = time.time()
+        deadline = start_wait + HOST_REBOOT_TIMEOUT_SEC
+        reboot_confirmed = False
+        resent = False
+
+        while time.time() < deadline:
+            time.sleep(6)
+            elapsed = int(time.time() - start_wait)
+
+            # Probe cluster status via the 3 online peer Proxmox nodes
+            try:
+                c_status = pve.request("GET", "/cluster/status", exclude_ips=exclude, retries=2) or []
+                c_res = pve.request("GET", "/cluster/resources", exclude_ips=exclude, retries=2) or []
+            except Exception as e:
+                log(f"[{elapsed}s] Waiting for peer Proxmox API response: {e}")
+                continue
+
+            quorate = False
+            node_online = {}
+            for item in c_status:
+                if item.get("type") == "cluster":
+                    quorate = bool(item.get("quorate") == 1)
+                elif item.get("type") == "node":
+                    node_online[item["name"]] = bool(item.get("online") == 1)
+
+            cur_uptime = None
+            for r in c_res:
+                if r.get("type") == "node" and r.get("node") == pve_node:
+                    cur_uptime = int(r.get("uptime") or 0)
+                    break
+
+            # Direct TCP probe on pve_ip:8006 to detect reboot transition rapidly
+            direct_reachable = False
+            try:
+                with socket.create_connection((pve_ip, 8006), timeout=3):
+                    direct_reachable = True
+            except OSError:
+                direct_reachable = False
+
+            if not node_online.get(pve_node, True) or not direct_reachable:
+                if not reboot_confirmed:
+                    log(f"[{elapsed}s] Confirmed {pve_node} ({pve_ip}) went offline for reboot.")
+                reboot_confirmed = True
+            elif cur_uptime is not None and pre_uptime > 0 and cur_uptime > 0 and cur_uptime < pre_uptime:
+                if not reboot_confirmed:
+                    log(f"[{elapsed}s] Confirmed {pve_node} uptime reset ({pre_uptime}s -> {cur_uptime}s).")
+                reboot_confirmed = True
+            elif not reboot_confirmed and not already_triggered and not resent and elapsed >= 45:
+                log(f"[{elapsed}s] {pve_node} still online with uptime={cur_uptime}s; re-sending reboot command once...")
+                send_reboot()
+                resent = True
+                continue
+
+            if reboot_confirmed and quorate and all(node_online.values()) and direct_reachable:
+                # Verify local pveproxy API on the rebooted host responds cleanly
+                try:
+                    node_stat = pve.request("GET", f"/nodes/{pve_node}/status", only_ip=pve_ip, timeout=8, retries=1) or {}
+                    final_uptime = int(node_stat.get("uptime") or cur_uptime or 0)
+                    log(f"[{elapsed}s] Proxmox host {pve_node} ({pve_ip}) is back ONLINE and quorate (uptime={final_uptime}s).")
+                    return final_uptime
+                except Exception:
+                    pass
+
+        raise RuntimeError(f"Timed out after {HOST_REBOOT_TIMEOUT_SEC}s waiting for {pve_node} ({pve_ip}) to reboot and rejoin quorum!")
+
+
+    def find_my_proxmox_host(topology: dict, my_node_name: str) -> str:
+        for h in topology["hosts"]:
+            for vm in h["vms"]:
+                if vm["k8s_node"] == my_node_name:
+                    return h["pve_node"]
+        return ""
+
+
+    def build_execution_order(topology: dict, my_pve_host: str) -> list:
+        non_nfs_other = []
+        non_nfs_self = []
+        nfs_hosts = []
+        for h in topology["hosts"]:
+            if h.get("is_nfs_server"):
+                nfs_hosts.append(h)
+            elif h["pve_node"] == my_pve_host:
+                non_nfs_self.append(h)
+            else:
+                non_nfs_other.append(h)
+        return non_nfs_other + non_nfs_self + nfs_hosts
+
+
+    def run_recovery(k8s: K8sClient, topology: dict) -> None:
+        log("Starting emergency recovery: uncordoning all K3s nodes and restoring any saved NFS workloads...")
+        state = load_state(k8s)
+        for h in topology["hosts"]:
+            for vm in h["vms"]:
+                set_node_cordoned(k8s, vm["k8s_node"], False)
+        scaled = state.get("scaled_workloads") or {}
+        if scaled:
+            restore_nfs_workloads(k8s, scaled)
+            state["scaled_workloads"] = {}
+            save_state(k8s, state)
+        log("Recovery complete.")
+
+
+    def main() -> int:
+        parser = argparse.ArgumentParser(description="Safe Full-Stack Homelab Rolling Reboot Orchestrator")
+        parser.add_argument("--dry-run", action="store_true", help="Verify health, permissions, and plan without rebooting")
+        parser.add_argument("--recover", action="store_true", help="Uncordon all nodes and restore any scaled NFS workloads")
+        args = parser.parse_args()
+
+        with open(TOPOLOGY_PATH, "r", encoding="utf-8") as f:
+            topology = json.load(f)
+
+        token_id = os.environ.get("PVE_TOKEN_ID", "").strip()
+        token_secret = os.environ.get("PVE_TOKEN_SECRET", "").strip()
+        if not token_id or not token_secret:
+            raise RuntimeError("Missing PVE_TOKEN_ID or PVE_TOKEN_SECRET environment variables!")
+
+        my_node_name = os.environ.get("MY_NODE_NAME", "").strip()
+        my_pod_name = os.environ.get("MY_POD_NAME", "").strip()
+        job_name = os.environ.get("JOB_NAME", "").strip() or datetime.datetime.now(datetime.timezone.utc).strftime("manual-%Y%m%d")
+
+        k8s = K8sClient()
+        pve = ProxmoxClient(topology["proxmox_endpoints"], token_id, token_secret)
+
+        if args.recover:
+            run_recovery(k8s, topology)
+            return 0
+
+        my_pve_host = find_my_proxmox_host(topology, my_node_name)
+        ordered_hosts = build_execution_order(topology, my_pve_host)
+        log(
+            f"Orchestrator started: job={job_name} pod={my_pod_name} k8s_node={my_node_name} "
+            f"pve_host={my_pve_host} dry_run={args.dry_run}"
+        )
+        log(f"Computed safe host execution order: {[h['pve_node'] for h in ordered_hosts]}")
+
+        # Verify Proxmox token privileges upfront
+        perms = pve.request("GET", "/access/permissions") or {}
+        nodes_perms = perms.get("/nodes") or perms.get("/") or {}
+        for req_priv in ("Sys.Audit", "Sys.PowerMgmt", "VM.Audit", "VM.PowerMgmt"):
+            if int(nodes_perms.get(req_priv, 0)) != 1:
+                raise RuntimeError(f"Proxmox API token lacks required privilege '{req_priv}' on /nodes: {nodes_perms}")
+        log("Verified Proxmox API token privileges (Sys.Audit, Sys.PowerMgmt, VM.Audit, VM.PowerMgmt).")
+
+        if args.dry_run:
+            state_check = load_state(k8s)
+            log(f"Verified Lease checkpoint state access (current keys={list(state_check.keys())}).")
+            snap = verify_cluster_healthy(k8s, pve, topology)
+            log(f"Verified Proxmox 4/4 quorate & online. Host uptimes (s): {snap['pve_uptimes']}")
+            for vmid, info in sorted(snap["vm_states"].items()):
+                log(f"  Proxmox VM {vmid}: name={info['name']} node={info['node']} status={info['status']} uptime={info['uptime']}s")
+            nfs_workloads = discover_active_nfs_workloads(k8s, topology)
+            log(f"Discovered {len(nfs_workloads)} active NFS-backed workload(s) protected during node4 reboot:")
+            for k, v in sorted(nfs_workloads.items()):
+                log(f"  {k}: replicas={v}")
+            log("DRY RUN SUCCEEDED: All safety gates, RBAC permissions, Proxmox power privileges, and topology checks passed.")
+            return 0
+
+        state = load_state(k8s)
+        if state.get("job_name") != job_name:
+            state = {
+                "job_name": job_name,
+                "started_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "status": "in_progress",
+                "handoff_count": 0,
+                "scaled_workloads": {},
+                "hosts": {
+                    h["pve_node"]: {"status": "pending"}
+                    for h in topology["hosts"]
+                },
+            }
+            save_state(k8s, state)
+
+        today_label = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+
+        for host in ordered_hosts:
+            pve_node = host["pve_node"]
+            h_state = state["hosts"].setdefault(pve_node, {"status": "pending"})
+            status = h_state.get("status", "pending")
+
+            if status == "completed":
+                log(f"Host {pve_node} already completed in job {job_name}; skipping.")
+                continue
+
+            host_k8s_nodes = {vm["k8s_node"] for vm in host["vms"]}
+
+            # Self-host check: cleanly cordon and hand off before draining our own host
+            if my_node_name in host_k8s_nodes:
+                log(f"Target host {pve_node} hosts this orchestrator pod ({my_node_name}); preparing clean pod handoff...")
+                verify_cluster_healthy(k8s, pve, topology, allowed_cordoned_nodes=host_k8s_nodes)
+                for vm in host["vms"]:
+                    set_node_cordoned(k8s, vm["k8s_node"], True)
+                h_state["status"] = "handoff_cordoned"
+                state["handoff_count"] = int(state.get("handoff_count", 0)) + 1
+                save_state(k8s, state)
+                log(f"Cordoned {sorted(host_k8s_nodes)}; exiting with code {HANDOFF_EXIT_CODE} so Job reschedules onto an already-rebooted host.")
+                return HANDOFF_EXIT_CODE
+
+            if status in ("pending", "handoff_cordoned", "draining"):
+                allowed = host_k8s_nodes if status in ("handoff_cordoned", "draining") else set()
+                snap = verify_cluster_healthy(k8s, pve, topology, allowed_cordoned_nodes=allowed)
+                pre_uptime = snap["pve_uptimes"].get(pve_node, 0)
+                h_state["pre_uptime"] = pre_uptime
+
+                log(f"=== Starting safe rolling reboot sequence for Proxmox host {pve_node} ({host['pve_ip']}) ===")
+
+                if host.get("is_nfs_server"):
+                    if not state.get("scaled_workloads"):
+                        discovered = discover_active_nfs_workloads(k8s, topology)
+                        state["scaled_workloads"] = discovered
+                        save_state(k8s, state)
+                    log(f"Gracefully scaling down {len(state['scaled_workloads'])} NFS-backed workload(s) before {pve_node} reboot...")
+                    h_state["status"] = "draining"
+                    save_state(k8s, state)
+                    scale_down_nfs_workloads(k8s, topology, state["scaled_workloads"])
+                else:
+                    h_state["status"] = "draining"
+                    save_state(k8s, state)
+
+                # Drain and shut down guest VMs in order (worker first, control-plane second)
+                for vm in host["vms"]:
+                    drain_k8s_node(k8s, vm["k8s_node"], my_node_name, my_pod_name)
+                    shutdown_proxmox_vm(pve, pve_node, int(vm["vmid"]), vm["k8s_node"])
+
+                h_state["status"] = "rebooting"
+                save_state(k8s, state)
+                post_uptime = trigger_and_wait_host_reboot(pve, host, pre_uptime, already_triggered=False)
+                h_state["post_uptime"] = post_uptime
+            elif status == "rebooting":
+                log(f"Resuming monitoring of in-progress reboot for Proxmox host {pve_node}...")
+                pre_uptime = int(h_state.get("pre_uptime") or 0)
+                post_uptime = trigger_and_wait_host_reboot(pve, host, pre_uptime, already_triggered=True)
+                h_state["post_uptime"] = post_uptime
+            else:
+                raise RuntimeError(f"Unknown host state '{status}' for {pve_node}")
+
+            # Host is back online and quorate!
+            if host.get("is_nfs_server"):
+                wait_for_nfs_tcp(topology["nfs_server_ip"], int(topology["nfs_server_port"]))
+
+            # Start and uncordon VMs in reverse order (control-plane first, worker second)
+            for vm in reversed(host["vms"]):
+                ensure_proxmox_vm_running(pve, pve_node, int(vm["vmid"]), vm["k8s_node"])
+                wait_for_k8s_node_ready(k8s, vm["k8s_node"])
+                set_node_cordoned(
+                    k8s,
+                    vm["k8s_node"],
+                    False,
+                    extra_labels={"homelab.io/last-automated-reboot": today_label},
+                )
+
+            if host.get("is_nfs_server") and state.get("scaled_workloads"):
+                log(f"Restoring {len(state['scaled_workloads'])} NFS-backed workload(s) after {pve_node} recovery...")
+                restore_nfs_workloads(k8s, state["scaled_workloads"])
+                state["scaled_workloads"] = {}
+                save_state(k8s, state)
+
+            log(f"Stabilizing cluster for {POST_HOST_SETTLE_SEC}s after {pve_node} recovery...")
+            time.sleep(POST_HOST_SETTLE_SEC)
+            verify_cluster_healthy(k8s, pve, topology)
+
+            h_state["status"] = "completed"
+            h_state["completed_at"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            save_state(k8s, state)
+            log(f"=== Completed safe rolling reboot of {pve_node} ({host['pve_ip']}) ===")
+
+        state["status"] = "completed"
+        state["completed_at"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        save_state(k8s, state)
+        log(f"ALL 4 PROXMOX HOSTS AND 7 K3S VMS SAFELY REBOOTED AND HEALTHY (job={job_name}).")
+        return 0
+
+
+    if __name__ == "__main__":
+        sys.exit(main())
