@@ -27,6 +27,10 @@ spec:
         runAsUser: 10001
         runAsGroup: 10001
         fsGroup: 10001
+        supplementalGroups:
+          - 1000
+          - 472
+          - 2000
         seccompProfile:
           type: RuntimeDefault
       affinity:
@@ -51,6 +55,12 @@ spec:
               value: "8080"
             - name: STATIC_DIR
               value: "/app/static"
+            - name: NFS_INSPECT_ROOT
+              value: "/mnt/nfs-apps"
+            - name: NFS_EXPORT_PREFIX
+              value: "/srv/nfs/k8s-apps"
+            - name: PROMETHEUS_URL
+              value: "http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090"
             - name: TZ
               value: "America/Los_Angeles"
           ports:
@@ -63,7 +73,7 @@ spec:
               memory: 64Mi
             limits:
               cpu: 300m
-              memory: 192Mi
+              memory: 256Mi
           readinessProbe:
             httpGet:
               path: /healthz
@@ -96,6 +106,9 @@ spec:
             - name: frontend-static
               mountPath: /app/static
               readOnly: true
+            - name: nfs-apps-readonly
+              mountPath: /mnt/nfs-apps
+              readOnly: true
             - name: kube-api-access
               mountPath: /var/run/secrets/kubernetes.io/serviceaccount
               readOnly: true
@@ -108,6 +121,10 @@ spec:
           configMap:
             name: homelab-dashboard-frontend
             defaultMode: 0444
+        - name: nfs-apps-readonly
+          persistentVolumeClaim:
+            claimName: homelab-dashboard-nfs-inspector-pvc
+            readOnly: true
         - name: kube-api-access
           projected:
             defaultMode: 0444

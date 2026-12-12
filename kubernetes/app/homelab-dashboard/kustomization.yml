@@ -5,6 +5,7 @@ resources:
   - namespace.yml
   - rbac.yml
   - networkpolicy.yml
+  - storage.yml
   - configmap-backend.yml
   - configmap-frontend.yml
   - deployment.yml
