@@ -1,0 +1,760 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: homelab-dashboard-backend
+  namespace: homelab-dashboard
+  labels:
+    app: homelab-dashboard
+data:
+  server.py: |
+    #!/usr/bin/env python3
+    """
+    Homelab Portal & Live Kubernetes Service Discovery Backend
+    Strictly restricted to Local LAN (192.168.0.0/16) and Tailscale (100.64.0.0/10, fd7a:115c:a1e0::/48).
+    Zero external dependencies (Python 3.12 stdlib only).
+    """
+
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import datetime, timezone
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    import ipaddress
+    import json
+    import os
+    import socket
+    import ssl
+    import threading
+    import time
+    import urllib.error
+    import urllib.request
+
+    LISTEN_HOST = "0.0.0.0"
+    LISTEN_PORT = int(os.environ.get("PORT", "8080"))
+    STATIC_DIR = os.environ.get("STATIC_DIR", "/app/static")
+    DASHBOARD_SELF_SERVICES = {("homelab-dashboard", "homelab-dashboard-svc")}
+
+    ALLOWED_WEB_NETWORKS = [
+        ipaddress.ip_network("192.168.0.0/16"),      # Local LAN & Tailscale Subnet Router
+        ipaddress.ip_network("100.64.0.0/10"),       # Tailscale CGNAT IPv4 Mesh
+        ipaddress.ip_network("fd7a:115c:a1e0::/48"), # Tailscale IPv6 ULA
+        ipaddress.ip_network("127.0.0.0/8"),         # Pod loopback
+        ipaddress.ip_network("::1/128"),             # Pod IPv6 loopback
+    ]
+
+    HEALTHZ_EXTRA_NETWORKS = [
+        ipaddress.ip_network("10.42.0.0/16"),        # Local K3s node cni0 kubelet probes ONLY on /healthz
+    ]
+
+    TAILSCALE_V4 = ipaddress.ip_network("100.64.0.0/10")
+    TAILSCALE_V6 = ipaddress.ip_network("fd7a:115c:a1e0::/48")
+    LAN_V4 = ipaddress.ip_network("192.168.0.0/16")
+
+    BLOCKED_PROXY_HEADERS = (
+        "cf-connecting-ip",
+        "cf-ray",
+        "cf-visitor",
+        "cf-ew-via",
+        "true-client-ip",
+        "x-azure-clientip",
+        "fastly-client-ip",
+    )
+
+    # Curated enrichment metadata for known homelab cluster services.
+    # Any newly added Service/Ingress not in this map is still discovered automatically!
+    SERVICE_CATALOG = {
+        "adguard-home/adguard-home": {
+            "title": "AdGuard Home",
+            "subtitle": "Network DNS & Ad Blocker",
+            "description": "Cluster-hosted DNS sinkhole blocking ads, trackers, and telemetry across LAN and Tailscale devices.",
+            "category": "network",
+            "icon": "adguard",
+            "accent": "#10b981",
+            "order": 10,
+            "preferred_port": 80,
+            "scheme": "http",
+            "copy_label": "DNS 192.168.0.213:53",
+            "copy_value": "192.168.0.213",
+            "tags": ["DNS :53", "DHCP / Sinkhole"],
+        },
+        "monitoring/kube-prometheus-stack-grafana": {
+            "title": "Grafana",
+            "subtitle": "Observability & Metrics UI",
+            "description": "Real-time dashboards for K3s nodes, pod workloads, NFS storage, and Proxmox VE hypervisor telemetry.",
+            "category": "monitoring",
+            "icon": "grafana",
+            "accent": "#f59e0b",
+            "order": 20,
+            "preferred_port": 80,
+            "scheme": "http",
+            "tags": ["Dashboards", "Proxmox + K3s"],
+        },
+        "default/bambuddy-svc": {
+            "title": "BambuBuddy",
+            "subtitle": "3D Print Farm & Slicer UI",
+            "description": "3D printer queue management, telemetry, and server-side slicing powered by the Bambu Studio API sidecar.",
+            "category": "printing",
+            "icon": "bambu",
+            "accent": "#06b6d4",
+            "order": 30,
+            "preferred_port": 80,
+            "scheme": "http",
+            "tags": ["3D Printing", "Server Slicing"],
+        },
+        "default/jellyfin-svc": {
+            "title": "Jellyfin",
+            "subtitle": "Media Streaming Server",
+            "description": "Self-hosted movies, shows, and music streaming server with direct LAN playback and TLS ingress.",
+            "category": "media",
+            "icon": "jellyfin",
+            "accent": "#a855f7",
+            "order": 40,
+            "preferred_port": 80,
+            "scheme": "http",
+            "tags": ["Streaming", "Media Library"],
+        },
+        "default/homeassistant-svc": {
+            "title": "Home Assistant",
+            "subtitle": "Smart Home & IoT Automation",
+            "description": "Local-first home automation hub orchestrating sensors, lighting, scenes, and LAN IoT devices.",
+            "category": "network",
+            "icon": "homeassistant",
+            "accent": "#38bdf8",
+            "order": 50,
+            "preferred_port": 80,
+            "scheme": "http",
+            "tags": ["Smart Home", "IoT"],
+        },
+        "minecraft/minecraft-service": {
+            "title": "Minecraft Server",
+            "subtitle": "Multiplayer Java Server",
+            "description": "Dedicated Minecraft multiplayer world exposed directly on the local network and Tailscale subnet.",
+            "category": "media",
+            "icon": "minecraft",
+            "accent": "#84cc16",
+            "order": 60,
+            "preferred_port": 25565,
+            "protocol_mode": "tcp",
+            "copy_label": "Copy Server Address",
+            "tags": ["TCP :25565", "Game Server"],
+        },
+        "kube-system/traefik": {
+            "title": "Traefik Ingress",
+            "subtitle": "Edge Reverse Proxy & TLS",
+            "description": "Cluster HTTP/HTTPS ingress router handling Let's Encrypt certificates and rate-limited virtual hosts.",
+            "category": "platform",
+            "icon": "traefik",
+            "accent": "#6366f1",
+            "order": 110,
+            "preferred_port": 80,
+            "scheme": "http",
+            "internal_tier": True,
+            "tags": ["Ingress", "TLS :443"],
+        },
+        "monitoring/kube-prometheus-stack-prometheus": {
+            "title": "Prometheus",
+            "subtitle": "Time-Series Metrics Engine",
+            "description": "Scrapes K3s control plane, node-exporter, kube-state-metrics, CoreDNS, and Proxmox VE exporters.",
+            "category": "monitoring",
+            "icon": "prometheus",
+            "accent": "#ef4444",
+            "order": 120,
+            "preferred_port": 9090,
+            "scheme": "http",
+            "internal_tier": True,
+            "port_forward": "kubectl port-forward -n monitoring svc/kube-prometheus-stack-prometheus 9090:9090",
+            "tags": ["PromQL :9090", "ClusterIP"],
+        },
+        "monitoring/kube-prometheus-stack-alertmanager": {
+            "title": "Alertmanager",
+            "subtitle": "Alert Routing & Silencing",
+            "description": "Deduplicates, groups, and routes firing alerts from Prometheus monitoring rules across the cluster.",
+            "category": "monitoring",
+            "icon": "alertmanager",
+            "accent": "#fb7185",
+            "order": 130,
+            "preferred_port": 9093,
+            "scheme": "http",
+            "internal_tier": True,
+            "port_forward": "kubectl port-forward -n monitoring svc/kube-prometheus-stack-alertmanager 9093:9093",
+            "tags": ["Alerts :9093", "ClusterIP"],
+        },
+        "default/bambustudio-slicer-api-svc": {
+            "title": "Bambu Studio Slicer API",
+            "subtitle": "Headless 3D Slicing Engine",
+            "description": "Internal headless slicing microservice providing G-code generation for BambuBuddy.",
+            "category": "printing",
+            "icon": "slicer",
+            "accent": "#14b8a6",
+            "order": 140,
+            "preferred_port": 3003,
+            "scheme": "http",
+            "internal_tier": True,
+            "port_forward": "kubectl port-forward -n default svc/bambustudio-slicer-api-svc 3003:3003",
+            "tags": ["REST API :3003", "ClusterIP"],
+        },
+        "monitoring/pve-exporter": {
+            "title": "Proxmox VE Exporter",
+            "subtitle": "Hypervisor Metrics Bridge",
+            "description": "Collects Proxmox host CPU, RAM, storage, and VM metrics from physical hypervisor nodes.",
+            "category": "monitoring",
+            "icon": "proxmox",
+            "accent": "#f97316",
+            "order": 150,
+            "preferred_port": 9221,
+            "scheme": "http",
+            "internal_tier": True,
+            "port_forward": "kubectl port-forward -n monitoring svc/pve-exporter 9221:9221",
+            "tags": ["Metrics :9221", "ClusterIP"],
+        },
+        "default/kubernetes": {
+            "title": "Kubernetes API (kube-vip)",
+            "subtitle": "HA Control Plane Endpoint",
+            "description": "High-availability K3s API server virtual IP backed by 3 control-plane nodes via kube-vip.",
+            "category": "platform",
+            "icon": "kubernetes",
+            "accent": "#3b82f6",
+            "order": 160,
+            "preferred_port": 6443,
+            "override_host": "192.168.0.211",
+            "override_port": 6443,
+            "protocol_mode": "tcp",
+            "internal_tier": True,
+            "copy_label": "Copy API Endpoint",
+            "copy_value": "https://192.168.0.211:6443",
+            "tags": ["VIP 192.168.0.211", "K3s API :6443"],
+        },
+    }
+
+    # Pure system plumbing ClusterIP services that aren't user-facing endpoints
+    IGNORED_INTERNAL_SERVICES = {
+        "cert-manager/cert-manager",
+        "cert-manager/cert-manager-cainjector",
+        "cert-manager/cert-manager-webhook",
+        "kube-system/kube-dns",
+        "kube-system/kube-prometheus-stack-coredns",
+        "kube-system/kube-prometheus-stack-kube-controller-manager",
+        "kube-system/kube-prometheus-stack-kube-etcd",
+        "kube-system/kube-prometheus-stack-kube-proxy",
+        "kube-system/kube-prometheus-stack-kube-scheduler",
+        "kube-system/kube-prometheus-stack-kubelet",
+        "kube-system/metrics-server",
+        "metallb-system/metallb-webhook-service",
+        "monitoring/alertmanager-operated",
+        "monitoring/prometheus-operated",
+        "monitoring/kube-prometheus-stack-kube-state-metrics",
+        "monitoring/kube-prometheus-stack-operator",
+        "monitoring/kube-prometheus-stack-prometheus-node-exporter",
+    }
+
+    _CACHE_LOCK = threading.Lock()
+    _CACHE_DATA = None
+    _CACHE_TS = 0.0
+    CACHE_TTL_SECONDS = 8.0
+
+
+    def parse_ip(raw_ip: str):
+        cleaned = raw_ip.strip()
+        if "%" in cleaned:
+            cleaned = cleaned.split("%", 1)[0]
+        ip_obj = ipaddress.ip_address(cleaned)
+        if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped:
+            return ip_obj.ipv4_mapped
+        return ip_obj
+
+
+    def classify_client(raw_ip: str, headers) -> tuple[bool, str, str]:
+        """
+        Validate that the request comes strictly from Local LAN or Tailscale,
+        and never through Cloudflare Tunnel or untrusted external proxies.
+        Returns (allowed, network_zone, normalized_ip).
+        """
+        lower_headers = {k.lower(): v for k, v in headers.items()}
+        for blocked in BLOCKED_PROXY_HEADERS:
+            if blocked in lower_headers:
+                return False, "Blocked External Tunnel Header", raw_ip
+
+        xff = lower_headers.get("x-forwarded-for", "")
+        if xff:
+            for hop in xff.split(","):
+                hop = hop.strip()
+                if not hop:
+                    continue
+                try:
+                    hop_ip = parse_ip(hop)
+                except ValueError:
+                    return False, "Malformed Forwarded IP", raw_ip
+                if not any(hop_ip in net for net in ALLOWED_WEB_NETWORKS):
+                    return False, "Blocked Untrusted Forwarded IP", str(hop_ip)
+
+        try:
+            client_ip = parse_ip(raw_ip)
+        except ValueError:
+            return False, "Invalid Source IP", raw_ip
+
+        if not any(client_ip in net for net in ALLOWED_WEB_NETWORKS):
+            return False, "Outside LAN / Tailscale Perimeter", str(client_ip)
+
+        if client_ip in TAILSCALE_V4 or client_ip in TAILSCALE_V6:
+            zone = "Tailscale Mesh"
+        elif client_ip in LAN_V4:
+            zone = "Local LAN / Subnet Route"
+        else:
+            zone = "Cluster Loopback"
+        return True, zone, str(client_ip)
+
+
+    def is_healthz_allowed(raw_ip: str) -> bool:
+        try:
+            client_ip = parse_ip(raw_ip)
+        except ValueError:
+            return False
+        return any(client_ip in net for net in (ALLOWED_WEB_NETWORKS + HEALTHZ_EXTRA_NETWORKS))
+
+
+    def k8s_get(path: str) -> dict:
+        token_path = "/var/run/secrets/kubernetes.io/serviceaccount/token"
+        ca_path = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
+        host = os.environ.get("KUBERNETES_SERVICE_HOST", "kubernetes.default.svc")
+        port = os.environ.get("KUBERNETES_SERVICE_PORT", "443")
+
+        with open(token_path, "r", encoding="utf-8") as f:
+            token = f.read().strip()
+
+        ctx = ssl.create_default_context(cafile=ca_path)
+        req = urllib.request.Request(
+            f"https://{host}:{port}{path}",
+            headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+        )
+        with urllib.request.urlopen(req, context=ctx, timeout=3.5) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
+
+    def tcp_probe(host: str, port: int, timeout: float = 0.75) -> tuple[bool, float | None]:
+        if not host or not port:
+            return False, None
+        start = time.perf_counter()
+        try:
+            with socket.create_connection((host, int(port)), timeout=timeout):
+                elapsed_ms = round((time.perf_counter() - start) * 1000.0, 1)
+                return True, elapsed_ms
+        except OSError:
+            return False, None
+
+
+    def humanize_name(name: str) -> str:
+        cleaned = name
+        for suffix in ("-service", "-svc", "-app"):
+            if cleaned.endswith(suffix):
+                cleaned = cleaned[: -len(suffix)]
+        return " ".join(part.capitalize() for part in cleaned.replace("_", "-").split("-") if part)
+
+
+    def guess_category(namespace: str, name: str) -> str:
+        key = f"{namespace}/{name}".lower()
+        if any(k in key for k in ("monitoring", "grafana", "prometheus", "alert", "loki", "pve")):
+            return "monitoring"
+        if any(k in key for k in ("bambu", "octoprint", "klipper", "mainsail", "fluidd", "slicer")):
+            return "printing"
+        if any(k in key for k in ("jellyfin", "plex", "arr", "minecraft", "game", "media", "immich")):
+            return "media"
+        if any(k in key for k in ("adguard", "pihole", "dns", "homeassistant", "zigbee", "mqtt", "unifi")):
+            return "network"
+        return "platform"
+
+
+    def build_cluster_snapshot() -> dict:
+        services_raw = k8s_get("/api/v1/services").get("items", [])
+        endpoints_raw = k8s_get("/api/v1/endpoints").get("items", [])
+        ingresses_raw = k8s_get("/apis/networking.k8s.io/v1/ingresses").get("items", [])
+        nodes_raw = k8s_get("/api/v1/nodes").get("items", [])
+        pods_raw = k8s_get("/api/v1/pods").get("items", [])
+
+        # Map ready endpoint counts per namespace/service
+        endpoint_counts: dict[str, int] = {}
+        for ep in endpoints_raw:
+            meta = ep.get("metadata", {})
+            key = f"{meta.get('namespace', 'default')}/{meta.get('name', '')}"
+            ready_addrs = 0
+            for subset in ep.get("subsets") or []:
+                ready_addrs += len(subset.get("addresses") or [])
+            endpoint_counts[key] = ready_addrs
+
+        # Map Ingress rules to backend services
+        ingress_by_service: dict[str, list[dict]] = {}
+        for ing in ingresses_raw:
+            meta = ing.get("metadata", {})
+            ns = meta.get("namespace", "default")
+            spec = ing.get("spec", {})
+            tls_hosts = set()
+            for tls_entry in spec.get("tls") or []:
+                for h in tls_entry.get("hosts") or []:
+                    tls_hosts.add(h)
+            for rule in spec.get("rules") or []:
+                host = rule.get("host")
+                if not host:
+                    continue
+                scheme = "https" if host in tls_hosts else "http"
+                paths = (rule.get("http") or {}).get("paths") or []
+                for p in paths:
+                    svc_info = ((p.get("backend") or {}).get("service") or {})
+                    svc_name = svc_info.get("name")
+                    if not svc_name:
+                        continue
+                    path_suffix = p.get("path", "/")
+                    url = f"{scheme}://{host}{'' if path_suffix == '/' else path_suffix}"
+                    svc_key = f"{ns}/{svc_name}"
+                    ingress_by_service.setdefault(svc_key, []).append(
+                        {"label": host, "url": url, "scheme": scheme}
+                    )
+
+        # Summarize Nodes
+        nodes_summary = []
+        ready_nodes = 0
+        for node in nodes_raw:
+            meta = node.get("metadata", {})
+            labels = meta.get("labels") or {}
+            status = node.get("status", {})
+            is_ready = any(
+                c.get("type") == "Ready" and c.get("status") == "True"
+                for c in (status.get("conditions") or [])
+            )
+            if is_ready:
+                ready_nodes += 1
+            internal_ip = ""
+            for addr in status.get("addresses") or []:
+                if addr.get("type") == "InternalIP":
+                    internal_ip = addr.get("address", "")
+                    break
+            roles = [
+                k.split("/", 1)[1]
+                for k, v in labels.items()
+                if k.startswith("node-role.kubernetes.io/") and v == "true"
+            ]
+            if not roles:
+                roles = ["worker"]
+            nodes_summary.append(
+                {
+                    "name": meta.get("name", ""),
+                    "ip": internal_ip,
+                    "roles": roles,
+                    "ready": is_ready,
+                    "kubeletVersion": (status.get("nodeInfo") or {}).get("kubeletVersion", ""),
+                    "osImage": (status.get("nodeInfo") or {}).get("osImage", ""),
+                }
+            )
+        nodes_summary.sort(key=lambda n: (0 if "control-plane" in n["roles"] else 1, n["name"]))
+
+        # Summarize Running Pods
+        running_pods = sum(
+            1 for p in pods_raw if (p.get("status") or {}).get("phase") == "Running"
+        )
+        total_pods = len(pods_raw)
+
+        # Collect discoverable services
+        discovered = []
+        probe_targets: list[tuple[int, str, int]] = []
+
+        for svc in services_raw:
+            meta = svc.get("metadata", {})
+            ns = meta.get("namespace", "default")
+            name = meta.get("name", "")
+            if (ns, name) in DASHBOARD_SELF_SERVICES:
+                continue
+
+            key = f"{ns}/{name}"
+            annotations = meta.get("annotations") or {}
+            if annotations.get("homelab.io/hidden", "").lower() == "true":
+                continue
+
+            spec = svc.get("spec", {})
+            svc_type = spec.get("type", "ClusterIP")
+            cluster_ip = spec.get("clusterIP", "")
+            ports = spec.get("ports") or []
+            lb_ingresses = ((svc.get("status") or {}).get("loadBalancer") or {}).get("ingress") or []
+            external_ip = lb_ingresses[0].get("ip", "") if lb_ingresses else ""
+            if not external_ip:
+                external_ip = annotations.get("metallb.io/loadBalancerIPs", "")
+
+            ing_links = ingress_by_service.get(key, [])
+            catalog = SERVICE_CATALOG.get(key)
+
+            # Skip pure plumbing ClusterIP services unless curated or annotated
+            is_exposed = svc_type in ("LoadBalancer", "NodePort") or bool(ing_links)
+            is_annotated = any(k.startswith("homelab.io/") for k in annotations)
+            if not is_exposed and not catalog and not is_annotated:
+                continue
+            if key in IGNORED_INTERNAL_SERVICES and not is_annotated:
+                continue
+
+            cfg = catalog or {}
+            preferred_port = cfg.get("preferred_port")
+            chosen_port = None
+            if preferred_port:
+                for p in ports:
+                    if p.get("port") == preferred_port:
+                        chosen_port = p
+                        break
+            if not chosen_port and ports:
+                # Prefer HTTP/web ports automatically for newly discovered services
+                web_candidates = [
+                    p for p in ports if p.get("port") in (80, 443, 8080, 3000, 8000, 8096, 8123, 9000, 9090)
+                ]
+                chosen_port = web_candidates[0] if web_candidates else ports[0]
+
+            port_num = cfg.get("override_port") or (chosen_port.get("port") if chosen_port else None)
+            node_port = chosen_port.get("nodePort") if chosen_port else None
+            protocol_mode = annotations.get("homelab.io/protocol") or cfg.get("protocol_mode")
+            if not protocol_mode:
+                if port_num in (53, 25565, 6443) and not ing_links:
+                    protocol_mode = "tcp"
+                else:
+                    protocol_mode = "http"
+
+            scheme = annotations.get("homelab.io/scheme") or cfg.get("scheme")
+            if not scheme:
+                scheme = "https" if port_num in (443, 8443, 8920, 6443) else "http"
+
+            target_host = cfg.get("override_host") or external_ip
+            if not target_host and svc_type == "NodePort" and nodes_summary:
+                target_host = nodes_summary[0]["ip"]
+                port_num = node_port or port_num
+
+            primary_url = annotations.get("homelab.io/url")
+            if not primary_url and protocol_mode == "http" and target_host and port_num:
+                default_port = (scheme == "http" and port_num == 80) or (scheme == "https" and port_num == 443)
+                port_part = "" if default_port else f":{port_num}"
+                primary_url = f"{scheme}://{target_host}{port_part}"
+            elif not primary_url and ing_links:
+                primary_url = ing_links[0]["url"]
+
+            address_display = ""
+            if target_host and port_num:
+                address_display = f"{target_host}:{port_num}"
+            elif cluster_ip and cluster_ip != "None" and port_num:
+                address_display = f"{cluster_ip}:{port_num}"
+
+            internal_tier = bool(cfg.get("internal_tier", False))
+            if not is_exposed and not cfg:
+                internal_tier = True
+
+            copy_value = cfg.get("copy_value")
+            copy_label = cfg.get("copy_label")
+            if not copy_value and protocol_mode == "tcp" and address_display:
+                copy_value = address_display
+                copy_label = copy_label or "Copy Address"
+
+            ready_eps = endpoint_counts.get(key, 0)
+
+            # Determine in-cluster probe target (probe pod/clusterIP directly so health is accurate!)
+            probe_host = cfg.get("override_host") or (
+                cluster_ip if cluster_ip and cluster_ip != "None" else target_host
+            )
+            probe_port = cfg.get("override_port") or (chosen_port.get("port") if chosen_port else port_num)
+
+            all_ports_fmt = [
+                f"{p.get('port')}/{p.get('protocol', 'TCP')}" for p in ports if p.get("port")
+            ]
+
+            item = {
+                "id": key,
+                "name": name,
+                "namespace": ns,
+                "title": annotations.get("homelab.io/name") or cfg.get("title") or humanize_name(name),
+                "subtitle": annotations.get("homelab.io/subtitle")
+                or cfg.get("subtitle")
+                or f"{svc_type} Service · {ns}",
+                "description": annotations.get("homelab.io/description")
+                or cfg.get("description")
+                or f"Auto-discovered Kubernetes {svc_type} service running in namespace '{ns}'.",
+                "category": annotations.get("homelab.io/category")
+                or cfg.get("category")
+                or guess_category(ns, name),
+                "icon": annotations.get("homelab.io/icon") or cfg.get("icon") or "cube",
+                "accent": annotations.get("homelab.io/accent") or cfg.get("accent") or "#6366f1",
+                "order": cfg.get("order", 90 if not internal_tier else 200),
+                "serviceType": svc_type,
+                "externalIp": target_host or None,
+                "clusterIp": cluster_ip if cluster_ip != "None" else None,
+                "port": port_num,
+                "ports": all_ports_fmt,
+                "protocolMode": protocol_mode,
+                "primaryUrl": primary_url,
+                "ingressLinks": ing_links,
+                "addressDisplay": address_display,
+                "copyLabel": copy_label,
+                "copyValue": copy_value,
+                "portForward": cfg.get("port_forward"),
+                "internalTier": internal_tier,
+                "readyEndpoints": ready_eps,
+                "tags": cfg.get("tags") or [svc_type, f"ns/{ns}"],
+                "status": "standby",
+                "latencyMs": None,
+            }
+            idx = len(discovered)
+            discovered.append(item)
+            if ready_eps > 0 and probe_host and probe_port:
+                probe_targets.append((idx, probe_host, int(probe_port)))
+
+        # Parallel TCP health & latency checks across active services
+        if probe_targets:
+            with ThreadPoolExecutor(max_workers=min(12, len(probe_targets))) as pool:
+                futures = [
+                    (idx, pool.submit(tcp_probe, h, p))
+                    for idx, h, p in probe_targets
+                ]
+                for idx, fut in futures:
+                    reachable, latency_ms = fut.result()
+                    if reachable:
+                        discovered[idx]["status"] = "online"
+                        discovered[idx]["latencyMs"] = latency_ms
+                    else:
+                        discovered[idx]["status"] = "degraded"
+
+        discovered.sort(key=lambda s: (1 if s["internalTier"] else 0, s["order"], s["title"].lower()))
+
+        exposed_services = [s for s in discovered if not s["internalTier"]]
+        online_exposed = sum(1 for s in exposed_services if s["status"] == "online")
+
+        return {
+            "generatedAt": datetime.now(timezone.utc).isoformat(),
+            "cluster": {
+                "nodesReady": ready_nodes,
+                "nodesTotal": len(nodes_summary),
+                "podsRunning": running_pods,
+                "podsTotal": total_pods,
+                "exposedTotal": len(exposed_services),
+                "exposedOnline": online_exposed,
+                "internalTotal": len(discovered) - len(exposed_services),
+                "kubernetesVersion": nodes_summary[0]["kubeletVersion"] if nodes_summary else "k3s",
+                "metallbPool": "192.168.0.212 – 192.168.0.253",
+            },
+            "nodes": nodes_summary,
+            "services": discovered,
+        }
+
+
+    def get_cached_snapshot(force: bool = False) -> dict:
+        global _CACHE_DATA, _CACHE_TS
+        now = time.monotonic()
+        with _CACHE_LOCK:
+            if not force and _CACHE_DATA is not None and (now - _CACHE_TS) < CACHE_TTL_SECONDS:
+                return _CACHE_DATA
+        snapshot = build_cluster_snapshot()
+        with _CACHE_LOCK:
+            _CACHE_DATA = snapshot
+            _CACHE_TS = time.monotonic()
+        return snapshot
+
+
+    class PortalHandler(BaseHTTPRequestHandler):
+        server_version = "HomelabPortal/1.0"
+        sys_version = ""
+
+        def log_message(self, fmt, *args):
+            print(f"[{self.log_date_time_string()}] {self.client_address[0]} {fmt % args}", flush=True)
+
+        def send_security_headers(self):
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none';",
+            )
+
+        def send_json(self, status_code: int, payload: dict):
+            raw = json.dumps(payload).encode("utf-8")
+            self.send_response(status_code)
+            self.send_security_headers()
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_GET(self):
+            path = self.path.split("?", 1)[0]
+            query = self.path.split("?", 1)[1] if "?" in self.path else ""
+            client_raw_ip = self.client_address[0]
+
+            if path == "/healthz":
+                if not is_healthz_allowed(client_raw_ip):
+                    self.send_json(403, {"ok": False, "error": "forbidden"})
+                    return
+                self.send_json(200, {"ok": True})
+                return
+
+            allowed, zone, clean_ip = classify_client(client_raw_ip, self.headers)
+            if not allowed:
+                self.log_message("BLOCKED request to %s (%s)", path, zone)
+                body = (
+                    "<!doctype html><html><head><meta charset='utf-8'><title>403 Private Network Only</title>"
+                    "<style>body{background:#07090e;color:#e2e8f0;font-family:system-ui,sans-serif;"
+                    "display:grid;place-items:center;height:100vh;margin:0}"
+                    ".box{border:1px solid rgba(239,68,68,.35);background:rgba(15,23,42,.85);"
+                    "padding:2rem 2.5rem;border-radius:16px;max-width:460px;text-align:center}"
+                    "h1{color:#f87171;font-size:1.25rem;margin:0 0 .5rem}p{color:#94a3b8;font-size:.92rem;line-height:1.5;margin:0}</style>"
+                    "</head><body><div class='box'><h1>403 · Restricted Homelab Perimeter</h1>"
+                    "<p>This portal is exclusively accessible over the local LAN or Tailscale mesh network.</p>"
+                    "</div></body></html>"
+                ).encode("utf-8")
+                self.send_response(403)
+                self.send_security_headers()
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+
+            if path == "/api/cluster":
+                force = "refresh=1" in query
+                try:
+                    snapshot = get_cached_snapshot(force=force)
+                    response = dict(snapshot)
+                    response["viewer"] = {
+                        "ip": clean_ip,
+                        "zone": zone,
+                        "restrictedTo": ["192.168.0.0/16 (Local LAN)", "100.64.0.0/10 (Tailscale Mesh)"],
+                    }
+                    self.send_json(200, response)
+                except Exception as exc:
+                    self.log_message("ERROR querying Kubernetes API: %s", exc)
+                    self.send_json(
+                        502,
+                        {
+                            "error": "Failed to query Kubernetes cluster state",
+                            "detail": str(exc),
+                        },
+                    )
+                return
+
+            if path in ("/", "/index.html"):
+                index_path = os.path.join(STATIC_DIR, "index.html")
+                try:
+                    with open(index_path, "rb") as f:
+                        content = f.read()
+                    self.send_response(200)
+                    self.send_security_headers()
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.send_header("Cache-Control", "no-cache")
+                    self.send_header("Content-Length", str(len(content)))
+                    self.end_headers()
+                    self.wfile.write(content)
+                except OSError as exc:
+                    self.send_json(500, {"error": f"Static UI missing: {exc}"})
+                return
+
+            self.send_json(404, {"error": "Not found"})
+
+
+    def main():
+        server = ThreadingHTTPServer((LISTEN_HOST, LISTEN_PORT), PortalHandler)
+        print(
+            f"Homelab Portal listening on {LISTEN_HOST}:{LISTEN_PORT} "
+            f"(LAN + Tailscale perimeter enforcement active)",
+            flush=True,
+        )
+        server.serve_forever()
+
+
+    if __name__ == "__main__":
+        main()

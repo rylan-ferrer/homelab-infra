@@ -32,6 +32,7 @@ flowchart TD
 
     subgraph Layer4 ["4. Application Workloads"]
         direction LR
+        APP_PORTAL["Homelab Portal<br>• Nexus Dashboard (LAN/Tailscale)"]:::app
         APP_NET["Network & Smart Home<br>• AdGuard Home<br>• Home Assistant"]:::app
         APP_MEDIA["Media & Games<br>• Jellyfin<br>• Minecraft Server"]:::app
         APP_PRINT["3D Printing Tools<br>• Bambuddy<br>• Bambu Studio<br>• OrcaSlicer"]:::app
