@@ -548,7 +548,7 @@ data:
               <circle cx="11" cy="11" r="8"></circle>
               <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
             </svg>
-            <input type="text" id="searchInput" class="search-input" placeholder="Search active tab… (/ to focus, 1-4 to switch tabs)" autocomplete="off" />
+            <input type="text" id="searchInput" class="search-input" placeholder="Search active tab… (/ to focus, 1-5 to switch tabs)" autocomplete="off" />
             <span class="kbd-hint">/</span>
           </div>
           <div class="filter-pills" id="filterPills"></div>
@@ -606,6 +606,11 @@ data:
           {
             id: "nodes",
             label: "K3s Cluster Nodes",
+            icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><line x1="12" y1="3" x2="12" y2="9"/><line x1="19.79" y1="7.5" x2="14.6" y2="10.5"/><line x1="19.79" y1="16.5" x2="14.6" y2="13.5"/><line x1="12" y1="21" x2="12" y2="15"/><line x1="4.21" y1="16.5" x2="9.4" y2="13.5"/><line x1="4.21" y1="7.5" x2="9.4" y2="10.5"/></svg>`,
+          },
+          {
+            id: "proxmox",
+            label: "Proxmox VE Hosts",
             icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="6" rx="2"/><rect x="2" y="15" width="20" height="6" rx="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></svg>`,
           },
         ];
@@ -621,7 +626,7 @@ data:
         ];
 
         const VALID_TAB_IDS = new Set(MAIN_TABS.map((t) => t.id));
-        let clusterState = { services: [], nodes: [], storageVolumes: [], nfsPool: null, cluster: {}, viewer: {} };
+        let clusterState = { services: [], nodes: [], proxmox: null, storageVolumes: [], nfsPool: null, cluster: {}, viewer: {} };
         let initialHash = (window.location.hash || "").replace("#", "");
         let activeTab = VALID_TAB_IDS.has(initialHash)
           ? initialHash
@@ -753,6 +758,19 @@ data:
             .filter(Boolean).join(" ").toLowerCase().includes(q);
         }
 
+        function matchesProxmoxSearch(host) {
+          if (!searchQuery) return true;
+          const q = searchQuery.toLowerCase();
+          return [
+            host.name,
+            host.ip,
+            host.role,
+            host.version,
+            ...(host.guests || []).map((g) => `${g.vmid} ${g.name}`),
+          ]
+            .filter(Boolean).join(" ").toLowerCase().includes(q);
+        }
+
         function matchesCategory(svc) {
           if (activeCategory === "all") return true;
           if (activeCategory === "pinned") return pinnedIds.has(svc.id);
@@ -765,12 +783,14 @@ data:
           const internalCount = allSvcs.filter((s) => s.internalTier && matchesServiceSearch(s)).length;
           const storageCount = (clusterState.storageVolumes || []).filter(matchesVolumeSearch).length;
           const nodesCount = (clusterState.nodes || []).filter(matchesNodeSearch).length;
+          const proxmoxCount = ((clusterState.proxmox && clusterState.proxmox.hosts) || []).filter(matchesProxmoxSearch).length;
 
           const counts = {
             services: exposedCount,
             internal: internalCount,
             storage: storageCount,
             nodes: nodesCount,
+            proxmox: proxmoxCount,
           };
 
           const wrap = document.getElementById("mainTabs");
@@ -806,6 +826,11 @@ data:
           }
           if (activeTab === "nodes") {
             searchInput.placeholder = "Filter K3s nodes by hostname, IP, role, OS…";
+            wrap.innerHTML = "";
+            return;
+          }
+          if (activeTab === "proxmox") {
+            searchInput.placeholder = "Filter Proxmox hosts by name, IP, role, or guest VM…";
             wrap.innerHTML = "";
             return;
           }
@@ -1175,6 +1200,123 @@ data:
           `;
         }
 
+        function renderProxmoxTab() {
+          const vp = document.getElementById("tabViewport");
+          const pve = clusterState.proxmox || {};
+          const hosts = (pve.hosts || []).filter(matchesProxmoxSearch);
+
+          if (!hosts.length) {
+            vp.innerHTML = `<div class="empty-state">No matching Proxmox VE physical hosts found.</div>`;
+            return;
+          }
+
+          const quorumBadge = pve.quorate
+            ? `<span class="status-badge status-online"><span class="status-dot"></span>Corosync Quorate · ${pve.hostsOnline || 0}/${pve.hostsTotal || 0} Online</span>`
+            : `<span class="status-badge status-degraded"><span class="status-dot"></span>Quorum Degraded</span>`;
+
+          const lvmPct = pve.lvmPercent != null ? Math.min(100, Math.max(0.8, pve.lvmPercent)) : 0;
+          const bannerHtml = `
+            <div class="nas-banner" style="background:linear-gradient(135deg, rgba(249, 115, 22, 0.12) 0%, rgba(99, 102, 241, 0.08) 100%), var(--bg-card);">
+              <div class="nas-banner-top">
+                <div class="nas-title">
+                  <span>🟠 Proxmox VE Hypervisor Cluster (${escapeHtml(pve.clusterName || "homelab")})</span>
+                  ${pve.version ? `<span class="meta-chip">v${escapeHtml(pve.version)}</span>` : ""}
+                  ${quorumBadge}
+                </div>
+                <div style="display:flex;align-items:center;gap:0.6rem;flex-wrap:wrap;">
+                  <a class="btn-secondary" style="height:32px;" href="${escapeHtml(pve.primaryUiUrl || "https://proxmox.internal:8006")}" target="_blank" rel="noopener noreferrer">
+                    <span>proxmox.internal:8006</span>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="7" y1="17" x2="17" y2="7"></line><polyline points="7 7 17 7 17 17"></polyline></svg>
+                  </a>
+                </div>
+              </div>
+              <div class="nas-stats">
+                <span>Physical CPU: <strong>${pve.cpuPercentAvg != null ? pve.cpuPercentAvg + "%" : "--"}</strong> (${pve.cpuCoresTotal || 0} Threads)</span>
+                <span>Physical RAM: <strong>${formatBytes(pve.memUsedBytes)}</strong> / ${formatBytes(pve.memTotalBytes)} (${pve.memPercent != null ? pve.memPercent + "%" : "--"})</span>
+                <span>Local-LVM Thin Pools: <strong>${formatBytes(pve.lvmUsedBytes)}</strong> / ${formatBytes(pve.lvmTotalBytes)} (${pve.lvmPercent != null ? pve.lvmPercent + "%" : "--"})</span>
+                <span>Guests: <strong>${pve.runningVms || 0} Running VMs</strong> (+${pve.templatesTotal || 0} Templates)</span>
+              </div>
+              <div class="progress-track">
+                <div class="progress-fill" style="width:${lvmPct}%;background:${barColor(pve.lvmPercent)};"></div>
+              </div>
+            </div>
+          `;
+
+          const cardsHtml = hosts.map((h) => {
+            const cpuText = h.cpuPercent != null
+              ? `${h.cpuPercent}% · ${h.cpuCores} Threads`
+              : `${h.cpuCores} Threads`;
+            const memText = h.memUsedBytes != null && h.memTotalBytes
+              ? `${formatBytes(h.memUsedBytes)} / ${formatBytes(h.memTotalBytes)} (${h.memPercent}%)`
+              : formatBytes(h.memTotalBytes);
+            const rootText = h.rootDiskUsedBytes != null && h.rootDiskTotalBytes
+              ? `${formatBytes(h.rootDiskUsedBytes)} / ${formatBytes(h.rootDiskTotalBytes)} (${h.rootDiskPercent}%)`
+              : formatBytes(h.rootDiskTotalBytes);
+            const lvmText = h.lvmUsedBytes != null && h.lvmTotalBytes
+              ? `${formatBytes(h.lvmUsedBytes)} / ${formatBytes(h.lvmTotalBytes)} (${h.lvmPercent}%)`
+              : formatBytes(h.lvmTotalBytes);
+            const uptime = formatUptime(h.uptimeSeconds);
+
+            const guestChips = (h.guests || []).map((g) => {
+              const dotColor = g.running ? "#34d399" : "#64748b";
+              return `<span class="meta-chip" title="VMID ${escapeHtml(g.vmid)} · ${g.cpuCores} vCPU · ${formatBytes(g.memUsedBytes)}/${formatBytes(g.memTotalBytes)} RAM">
+                <span class="status-dot" style="color:${dotColor}"></span>
+                <span>${escapeHtml(g.vmid)} · ${escapeHtml(g.name)}</span>
+              </span>`;
+            }).join("");
+
+            const uiButton = h.uiUrl
+              ? `<a class="btn-secondary" style="height:28px;padding:0 0.55rem;font-size:0.7rem;" href="${escapeHtml(h.uiUrl)}" target="_blank" rel="noopener noreferrer" title="Open ${escapeHtml(h.name)} Proxmox Web UI">
+                  <span>UI :8006</span>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="7" y1="17" x2="17" y2="7"></line><polyline points="7 7 17 7 17 17"></polyline></svg>
+                </a>`
+              : "";
+
+            return `
+              <div class="node-card">
+                <div class="node-top">
+                  <span class="node-name">
+                    <span class="status-dot" style="color:${h.online ? "#34d399" : "#f43f5e"}"></span>
+                    <span>${escapeHtml(h.name)}</span>
+                    <span class="node-role" style="color:#fb923c;border-color:rgba(249,115,22,0.3);background:rgba(249,115,22,0.11);">node #${escapeHtml(h.nodeId || "-")}</span>
+                  </span>
+                  ${uiButton}
+                </div>
+
+                <div class="node-submeta">
+                  <span>${escapeHtml(h.ip || "LAN")} · ${escapeHtml(h.role)}</span>
+                  <span>${uptime ? `up ${escapeHtml(uptime)}` : escapeHtml(h.version)}</span>
+                </div>
+
+                <div class="node-metrics">
+                  ${renderMetricBar("CPU", cpuText, h.cpuPercent)}
+                  ${renderMetricBar("RAM", memText, h.memPercent)}
+                  ${renderMetricBar("Root Disk (local)", rootText, h.rootDiskPercent)}
+                  ${renderMetricBar("VM Thin Pool (local-lvm)", lvmText, h.lvmPercent)}
+                </div>
+
+                <div style="display:flex;flex-direction:column;gap:0.38rem;padding-top:0.25rem;border-top:1px solid var(--border-subtle);">
+                  <div class="node-submeta">
+                    <span>Hosted VMs (${(h.guests || []).length})</span>
+                    <span>${escapeHtml(h.version)}</span>
+                  </div>
+                  <div class="meta-row">${guestChips || `<span class="meta-chip">No active VMs</span>`}</div>
+                </div>
+              </div>
+            `;
+          }).join("");
+
+          vp.innerHTML = `
+            <div class="section-header">
+              <div class="section-title"><span>Proxmox VE Physical Hosts · CPU, RAM, Disk &amp; Guest VMs</span></div>
+              <div class="section-line"></div>
+              <div class="section-summary">${pve.cpuCoresTotal || "--"} Threads · ${formatBytes(pve.memUsedBytes)} / ${formatBytes(pve.memTotalBytes)} RAM</div>
+            </div>
+            ${bannerHtml}
+            <div class="nodes-grid">${cardsHtml}</div>
+          `;
+        }
+
         function renderStats() {
           const c = clusterState.cluster || {};
           const v = clusterState.viewer || {};
@@ -1220,6 +1362,7 @@ data:
           else if (activeTab === "internal") renderServiceTab(true);
           else if (activeTab === "storage") renderStorageTab();
           else if (activeTab === "nodes") renderNodesTab();
+          else if (activeTab === "proxmox") renderProxmoxTab();
         }
 
         function renderAll() {
@@ -1291,6 +1434,7 @@ data:
             else if (e.key === "2") setActiveTab("internal");
             else if (e.key === "3") setActiveTab("storage");
             else if (e.key === "4") setActiveTab("nodes");
+            else if (e.key === "5") setActiveTab("proxmox");
           }
         });
 

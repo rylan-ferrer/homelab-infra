@@ -42,6 +42,13 @@ data:
     DASHBOARD_SELF_SERVICES = {("homelab-dashboard", "homelab-dashboard-svc")}
     DASHBOARD_SELF_PVCS = {("homelab-dashboard", "homelab-dashboard-nfs-inspector-pvc")}
 
+    PROXMOX_KNOWN_HOSTS = {
+        "node1": {"ip": "192.168.0.203", "role": "Hypervisor · Tailscale Router", "dns": "https://proxmox.internal:8006"},
+        "node2": {"ip": "192.168.0.201", "role": "Hypervisor Node", "dns": None},
+        "node3": {"ip": "192.168.0.200", "role": "Hypervisor Node", "dns": None},
+        "node4": {"ip": "192.168.0.202", "role": "Hypervisor · NFS Storage Server", "dns": None},
+    }
+
     ALLOWED_WEB_NETWORKS = [
         ipaddress.ip_network("192.168.0.0/16"),      # Local LAN & Tailscale Subnet Router
         ipaddress.ip_network("100.64.0.0/10"),       # Tailscale CGNAT IPv4 Mesh
@@ -506,6 +513,189 @@ data:
         return by_ip
 
 
+    def fetch_proxmox_telemetry() -> dict:
+        """
+        Query pve-exporter metrics from Prometheus for all Proxmox VE physical hosts,
+        local-lvm thin pools, guest VMs/LXCs, and Corosync cluster quorum.
+        """
+        queries = {
+            "cluster": "pve_cluster_info",
+            "version": "pve_version_info",
+            "nodes": "pve_node_info",
+            "up": 'pve_up{id=~"node/.*|qemu/.*|lxc/.*|cluster/.*"}',
+            "cpu_limit": 'pve_cpu_usage_limit{id=~"node/.*|qemu/.*|lxc/.*"}',
+            "cpu_ratio": 'pve_cpu_usage_ratio{id=~"node/.*|qemu/.*|lxc/.*"}',
+            "mem_size": 'pve_memory_size_bytes{id=~"node/.*|qemu/.*|lxc/.*"}',
+            "mem_used": 'pve_memory_usage_bytes{id=~"node/.*|qemu/.*|lxc/.*"}',
+            "disk_size": 'pve_disk_size_bytes{id=~"node/.*|storage/.*/local-lvm"}',
+            "disk_used": 'pve_disk_usage_bytes{id=~"node/.*|storage/.*/local-lvm"}',
+            "uptime": 'pve_uptime_seconds{id=~"node/.*"}',
+            "guests": "pve_guest_info",
+        }
+        res = {}
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            futs = {k: pool.submit(prom_query, q) for k, q in queries.items()}
+            for k, fut in futs.items():
+                res[k] = fut.result()
+
+        pve_version = ""
+        if res["version"]:
+            pve_version = (res["version"][0].get("metric") or {}).get("version", "")
+
+        cluster_name = "homelab"
+        quorate = True
+        if res["cluster"]:
+            cm = res["cluster"][0].get("metric") or {}
+            cid = cm.get("id", "cluster/homelab")
+            cluster_name = cid.split("/", 1)[1] if "/" in cid else cid
+            quorate = cm.get("quorate", "1") == "1"
+
+        up_map = {r["metric"].get("id", ""): float(r["value"][1]) >= 1.0 for r in res["up"]}
+        cpu_lim_map = {r["metric"].get("id", ""): float(r["value"][1]) for r in res["cpu_limit"]}
+        cpu_rat_map = {r["metric"].get("id", ""): float(r["value"][1]) for r in res["cpu_ratio"]}
+        mem_sz_map = {r["metric"].get("id", ""): int(float(r["value"][1])) for r in res["mem_size"]}
+        mem_us_map = {r["metric"].get("id", ""): int(float(r["value"][1])) for r in res["mem_used"]}
+        dsk_sz_map = {r["metric"].get("id", ""): int(float(r["value"][1])) for r in res["disk_size"]}
+        dsk_us_map = {r["metric"].get("id", ""): int(float(r["value"][1])) for r in res["disk_used"]}
+        uptime_map = {r["metric"].get("id", ""): int(float(r["value"][1])) for r in res["uptime"]}
+
+        guests_by_node: dict[str, list[dict]] = {}
+        running_vms_total = 0
+        templates_total = 0
+        for g in res["guests"]:
+            gm = g.get("metric") or {}
+            gid = gm.get("id", "")
+            gnode = gm.get("node", "")
+            is_tmpl = gm.get("template", "0") == "1"
+            is_up = up_map.get(gid, False)
+            vmid = gid.split("/", 1)[1] if "/" in gid else gid
+            if is_tmpl:
+                templates_total += 1
+            elif is_up:
+                running_vms_total += 1
+
+            g_mem_sz = mem_sz_map.get(gid, 0)
+            g_mem_us = mem_us_map.get(gid, 0)
+            guests_by_node.setdefault(gnode, []).append(
+                {
+                    "id": gid,
+                    "vmid": vmid,
+                    "name": gm.get("name", gid),
+                    "type": gm.get("type", "qemu"),
+                    "template": is_tmpl,
+                    "running": is_up,
+                    "cpuCores": int(cpu_lim_map.get(gid, 0)),
+                    "cpuPercent": round(cpu_rat_map.get(gid, 0.0) * 100.0, 1),
+                    "memTotalBytes": g_mem_sz,
+                    "memUsedBytes": g_mem_us,
+                }
+            )
+
+        for g_list in guests_by_node.values():
+            g_list.sort(key=lambda x: (1 if x["template"] else 0, int(x["vmid"]) if str(x["vmid"]).isdigit() else 9999))
+
+        hosts = []
+        total_cpu = 0
+        total_cpu_used = 0.0
+        total_mem = 0
+        total_mem_used = 0
+        total_lvm = 0
+        total_lvm_used = 0
+        online_hosts = 0
+
+        node_records = res["nodes"]
+        seen_names = set()
+        for nr in node_records:
+            nm = nr.get("metric") or {}
+            nid = nm.get("id", "")
+            name = nm.get("name") or (nid.split("/", 1)[1] if "/" in nid else nid)
+            if not name or name in seen_names:
+                continue
+            seen_names.add(name)
+
+            known = PROXMOX_KNOWN_HOSTS.get(name, {})
+            ip = known.get("ip", "")
+            is_online = up_map.get(nid, False)
+            if is_online:
+                online_hosts += 1
+
+            cores = int(cpu_lim_map.get(nid, 0))
+            cpu_pct = round(max(0.0, cpu_rat_map.get(nid, 0.0) * 100.0), 1)
+            mem_tot = mem_sz_map.get(nid, 0)
+            mem_use = mem_us_map.get(nid, 0)
+            mem_pct = round((mem_use / mem_tot) * 100.0, 1) if mem_tot > 0 else None
+
+            root_tot = dsk_sz_map.get(nid, 0)
+            root_use = dsk_us_map.get(nid, 0)
+            root_pct = round((root_use / root_tot) * 100.0, 1) if root_tot > 0 else None
+
+            lvm_id = f"storage/{name}/local-lvm"
+            lvm_tot = dsk_sz_map.get(lvm_id, 0)
+            lvm_use = dsk_us_map.get(lvm_id, 0)
+            lvm_pct = round((lvm_use / lvm_tot) * 100.0, 1) if lvm_tot > 0 else None
+
+            total_cpu += cores
+            total_cpu_used += (cpu_pct / 100.0) * cores
+            total_mem += mem_tot
+            total_mem_used += mem_use
+            total_lvm += lvm_tot
+            total_lvm_used += lvm_use
+
+            node_guests = guests_by_node.get(name, [])
+            active_guests = [g for g in node_guests if not g["template"]]
+
+            hosts.append(
+                {
+                    "id": nid,
+                    "name": name,
+                    "nodeId": nm.get("nodeid", ""),
+                    "ip": ip,
+                    "role": known.get("role", "Proxmox VE Host"),
+                    "uiUrl": f"https://{ip}:8006" if ip else None,
+                    "dnsUrl": known.get("dns"),
+                    "online": is_online,
+                    "version": f"PVE {pve_version}" if pve_version else "Proxmox VE",
+                    "uptimeSeconds": uptime_map.get(nid),
+                    "cpuCores": cores,
+                    "cpuPercent": cpu_pct,
+                    "memTotalBytes": mem_tot,
+                    "memUsedBytes": mem_use,
+                    "memPercent": mem_pct,
+                    "rootDiskTotalBytes": root_tot,
+                    "rootDiskUsedBytes": root_use,
+                    "rootDiskPercent": root_pct,
+                    "lvmTotalBytes": lvm_tot,
+                    "lvmUsedBytes": lvm_use,
+                    "lvmPercent": lvm_pct,
+                    "guests": active_guests,
+                    "templatesCount": sum(1 for g in node_guests if g["template"]),
+                }
+            )
+
+        hosts.sort(key=lambda h: h["name"])
+
+        return {
+            "clusterName": cluster_name,
+            "version": pve_version,
+            "quorate": quorate,
+            "primaryUiUrl": "https://proxmox.internal:8006",
+            "fallbackUiUrl": "https://192.168.0.203:8006",
+            "hostsOnline": online_hosts,
+            "hostsTotal": len(hosts),
+            "cpuCoresTotal": total_cpu,
+            "cpuPercentAvg": round((total_cpu_used / total_cpu) * 100.0, 1) if total_cpu > 0 else None,
+            "memTotalBytes": total_mem,
+            "memUsedBytes": total_mem_used,
+            "memPercent": round((total_mem_used / total_mem) * 100.0, 1) if total_mem > 0 else None,
+            "lvmTotalBytes": total_lvm,
+            "lvmUsedBytes": total_lvm_used,
+            "lvmPercent": round((total_lvm_used / total_lvm) * 100.0, 1) if total_lvm > 0 else None,
+            "runningVms": running_vms_total,
+            "templatesTotal": templates_total,
+            "hosts": hosts,
+        }
+
+
     def walk_dir_bytes(path: str, max_entries: int = 120000) -> tuple[int, bool]:
         total = 0
         partial = False
@@ -624,7 +814,7 @@ data:
 
 
     def build_cluster_snapshot(force: bool = False) -> dict:
-        with ThreadPoolExecutor(max_workers=9) as pool:
+        with ThreadPoolExecutor(max_workers=10) as pool:
             f_svcs = pool.submit(k8s_get, "/api/v1/services")
             f_eps = pool.submit(k8s_get, "/api/v1/endpoints")
             f_ings = pool.submit(k8s_get, "/apis/networking.k8s.io/v1/ingresses")
@@ -633,6 +823,7 @@ data:
             f_pvcs = pool.submit(k8s_get, "/api/v1/persistentvolumeclaims")
             f_pvs = pool.submit(k8s_get, "/api/v1/persistentvolumes")
             f_prom = pool.submit(fetch_prometheus_node_metrics)
+            f_pve = pool.submit(fetch_proxmox_telemetry)
             f_wan = pool.submit(get_public_wan_ip, force)
 
             services_raw = f_svcs.result().get("items", [])
@@ -643,6 +834,7 @@ data:
             pvcs_raw = f_pvcs.result().get("items", [])
             pvs_raw = f_pvs.result().get("items", [])
             prom_nodes = f_prom.result()
+            proxmox_data = f_pve.result()
             public_wan_ip = f_wan.result()
 
         k8s_node_metrics = {}
@@ -1164,6 +1356,7 @@ data:
             "nfsPool": nfs_pool,
             "storageVolumes": storage_volumes,
             "nodes": nodes_summary,
+            "proxmox": proxmox_data,
             "services": discovered,
         }
 
