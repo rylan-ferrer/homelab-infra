@@ -50,6 +50,10 @@
         release_namespace: monitoring
         kubeconfig: "{{ kubeconfig_path }}"
         values:
+          alertmanager:
+            alertmanagerSpec:
+              alertmanagerConfigMatcherStrategy:
+                type: None
           prometheus:
             prometheusSpec:
               storageSpec:
