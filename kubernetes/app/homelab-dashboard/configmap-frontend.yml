@@ -83,6 +83,7 @@ data:
           -webkit-mask-image: linear-gradient(to bottom, rgba(0,0,0,0.95) 0%, rgba(0,0,0,0.35) 100%);
         }
         @keyframes floatOrb { 0% { transform: translate(0, 0) scale(1); } 100% { transform: translate(36px, 28px) scale(1.08); } }
+        @keyframes fadeSlideIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
 
         .container { max-width: 1360px; margin: 0 auto; padding: 1.65rem 1.5rem 4rem; }
 
@@ -90,7 +91,7 @@ data:
         .topbar {
           display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap;
           padding: 0.85rem 1.15rem; background: var(--bg-elevated); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
-          border: 1px solid var(--border-subtle); border-radius: 18px; margin-bottom: 1.5rem; box-shadow: var(--shadow-card);
+          border: 1px solid var(--border-subtle); border-radius: 18px; margin-bottom: 1.35rem; box-shadow: var(--shadow-card);
         }
         .brand { display: flex; align-items: center; gap: 0.85rem; }
         .brand-logo {
@@ -115,9 +116,7 @@ data:
           display: inline-flex; align-items: center; gap: 0.45rem; padding: 0.4rem 0.78rem; border-radius: 999px;
           font-size: 0.75rem; font-weight: 500;
         }
-        .perimeter-pill {
-          background: rgba(16, 185, 129, 0.11); border: 1px solid rgba(16, 185, 129, 0.28); color: #34d399;
-        }
+        .perimeter-pill { background: rgba(16, 185, 129, 0.11); border: 1px solid rgba(16, 185, 129, 0.28); color: #34d399; }
         .wan-pill {
           background: rgba(132, 204, 22, 0.11); border: 1px solid rgba(132, 204, 22, 0.28); color: #a3e635;
           cursor: pointer; transition: all 0.15s ease;
@@ -140,21 +139,27 @@ data:
 
         /* Hero Telemetry */
         .hero-grid {
-          display: grid; grid-template-columns: 1.3fr repeat(4, 1fr); gap: 0.9rem; margin-bottom: 1.6rem;
+          display: grid; grid-template-columns: 1.3fr repeat(4, 1fr); gap: 0.9rem; margin-bottom: 1.35rem;
         }
         @media (max-width: 1160px) { .hero-grid { grid-template-columns: repeat(2, 1fr); } .hero-welcome { grid-column: span 2; } }
         @media (max-width: 600px) { .hero-grid { grid-template-columns: 1fr; } .hero-welcome { grid-column: span 1; } }
 
         .hero-welcome, .stat-card {
           background: var(--bg-card); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
-          border: 1px solid var(--border-subtle); border-radius: 16px; padding: 1.1rem 1.2rem; box-shadow: var(--shadow-card);
+          border: 1px solid var(--border-subtle); border-radius: 16px; padding: 1.05rem 1.2rem; box-shadow: var(--shadow-card);
         }
         .hero-welcome {
           display: flex; flex-direction: column; justify-content: space-between;
           background: linear-gradient(135deg, rgba(99, 102, 241, 0.13) 0%, rgba(6, 182, 212, 0.06) 100%), var(--bg-card);
         }
+        .stat-card.clickable {
+          cursor: pointer; transition: transform 0.18s ease, border-color 0.18s ease, background 0.18s ease;
+        }
+        .stat-card.clickable:hover {
+          transform: translateY(-2px); border-color: var(--border-strong); background: var(--bg-card-hover);
+        }
         .greeting-row { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.35rem; }
-        .greeting-title { font-size: 1.18rem; font-weight: 700; letter-spacing: -0.02em; }
+        .greeting-title { font-size: 1.16rem; font-weight: 700; letter-spacing: -0.02em; }
         .clock-display {
           font-family: var(--font-mono); font-size: 0.8rem; color: var(--text-secondary); padding: 0.18rem 0.52rem;
           border-radius: 8px; background: var(--bg-pill); border: 1px solid var(--border-subtle);
@@ -178,16 +183,63 @@ data:
           100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
         }
 
-        /* Quick Nav & Search */
-        .controls-bar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-bottom: 1.45rem; }
-        .search-box { position: relative; flex: 1 1 300px; max-width: 420px; }
+        /* Primary View Tabs Bar */
+        .main-tabs-shell {
+          display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap;
+          padding: 0.45rem; background: var(--bg-elevated); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+          border: 1px solid var(--border-subtle); border-radius: 16px; margin-bottom: 1.15rem; box-shadow: var(--shadow-card);
+        }
+        .main-tabs {
+          display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap; flex: 1 1 auto;
+        }
+        .main-tab {
+          height: 42px; padding: 0 1.05rem; border-radius: 12px; border: 1px solid transparent;
+          background: transparent; color: var(--text-secondary); font-family: var(--font-sans);
+          font-size: 0.85rem; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 0.55rem;
+          transition: all 0.18s ease; position: relative;
+        }
+        .main-tab svg { width: 16px; height: 16px; flex-shrink: 0; opacity: 0.85; }
+        .main-tab:hover {
+          color: var(--text-primary); background: var(--bg-pill);
+        }
+        .main-tab.active {
+          background: linear-gradient(135deg, rgba(99, 102, 241, 0.22) 0%, rgba(6, 182, 212, 0.14) 100%);
+          color: var(--text-primary);
+          border-color: rgba(99, 102, 241, 0.42);
+          box-shadow: 0 6px 18px -6px rgba(99, 102, 241, 0.4);
+        }
+        [data-theme="light"] .main-tab.active {
+          background: linear-gradient(135deg, #6366f1 0%, #4f46e5 100%);
+          color: #ffffff;
+          border-color: transparent;
+        }
+        .main-tab.active svg { opacity: 1; color: #818cf8; }
+        [data-theme="light"] .main-tab.active svg { color: #ffffff; }
+        .tab-badge {
+          font-family: var(--font-mono); font-size: 0.7rem; font-weight: 600;
+          padding: 0.08rem 0.44rem; border-radius: 999px;
+          background: var(--bg-pill-hover); color: var(--text-secondary);
+          border: 1px solid var(--border-subtle);
+        }
+        .main-tab.active .tab-badge {
+          background: rgba(99, 102, 241, 0.26); color: #c7d2fe; border-color: rgba(99, 102, 241, 0.4);
+        }
+        [data-theme="light"] .main-tab.active .tab-badge {
+          background: rgba(255, 255, 255, 0.22); color: #ffffff; border-color: transparent;
+        }
+
+        /* Search & Sub-Category Controls */
+        .controls-bar {
+          display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-bottom: 1.35rem;
+        }
+        .search-box { position: relative; flex: 1 1 300px; max-width: 430px; }
         .search-box svg {
           position: absolute; left: 0.9rem; top: 50%; transform: translateY(-50%);
           width: 16px; height: 16px; color: var(--text-muted); pointer-events: none;
         }
         .search-input {
-          width: 100%; height: 42px; padding: 0 3.2rem 0 2.5rem; border-radius: 12px; border: 1px solid var(--border-subtle);
-          background: var(--bg-card); backdrop-filter: blur(12px); color: var(--text-primary); font-size: 0.87rem;
+          width: 100%; height: 40px; padding: 0 3.2rem 0 2.5rem; border-radius: 12px; border: 1px solid var(--border-subtle);
+          background: var(--bg-card); backdrop-filter: blur(12px); color: var(--text-primary); font-size: 0.86rem;
           font-family: var(--font-sans); outline: none; transition: border-color 0.18s ease, box-shadow 0.18s ease;
         }
         .search-input::placeholder { color: var(--text-muted); }
@@ -199,21 +251,22 @@ data:
         }
         .filter-pills { display: flex; align-items: center; gap: 0.42rem; flex-wrap: wrap; }
         .filter-pill {
-          height: 36px; padding: 0 0.82rem; border-radius: 999px; border: 1px solid var(--border-subtle); background: var(--bg-card);
-          color: var(--text-secondary); font-size: 0.79rem; font-weight: 500; cursor: pointer; display: inline-flex; align-items: center; gap: 0.4rem; transition: all 0.16s ease;
-          text-decoration: none;
+          height: 34px; padding: 0 0.8rem; border-radius: 999px; border: 1px solid var(--border-subtle); background: var(--bg-card);
+          color: var(--text-secondary); font-size: 0.78rem; font-weight: 500; cursor: pointer; display: inline-flex; align-items: center; gap: 0.38rem; transition: all 0.16s ease;
         }
         .filter-pill:hover { color: var(--text-primary); border-color: var(--border-strong); }
         .filter-pill.active {
           background: linear-gradient(135deg, #6366f1 0%, #4f46e5 100%); color: #fff; border-color: transparent;
           box-shadow: 0 4px 14px -3px rgba(99, 102, 241, 0.55);
         }
-        .pill-count { font-family: var(--font-mono); font-size: 0.67rem; padding: 0.05rem 0.36rem; border-radius: 999px; background: rgba(255, 255, 255, 0.13); }
+        .pill-count { font-family: var(--font-mono); font-size: 0.67rem; padding: 0.04rem 0.36rem; border-radius: 999px; background: rgba(255, 255, 255, 0.13); }
         [data-theme="light"] .filter-pill:not(.active) .pill-count { background: rgba(15, 23, 42, 0.08); }
 
-        .section-header { display: flex; align-items: center; justify-content: space-between; margin: 2rem 0 0.95rem; gap: 1rem; }
-        .section-header:first-of-type { margin-top: 0.25rem; }
-        .section-title { font-size: 0.86rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.07em; color: var(--text-secondary); display: flex; align-items: center; gap: 0.55rem; }
+        .tab-panel { animation: fadeSlideIn 0.2s ease-out; }
+
+        .section-header { display: flex; align-items: center; justify-content: space-between; margin: 1.4rem 0 0.95rem; gap: 1rem; }
+        .section-header:first-child { margin-top: 0.1rem; }
+        .section-title { font-size: 0.85rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.07em; color: var(--text-secondary); display: flex; align-items: center; gap: 0.55rem; }
         .section-line { flex: 1; height: 1px; background: var(--border-subtle); }
         .section-summary { font-family: var(--font-mono); font-size: 0.74rem; color: var(--text-muted); }
 
@@ -279,13 +332,9 @@ data:
           background: var(--bg-pill); border: 1px solid var(--border-subtle); color: var(--text-secondary);
           display: inline-flex; align-items: center; gap: 0.3rem;
         }
-        .meta-chip.wan-chip {
-          background: rgba(132, 204, 22, 0.12); border-color: rgba(132, 204, 22, 0.32); color: #a3e635;
-        }
+        .meta-chip.wan-chip { background: rgba(132, 204, 22, 0.12); border-color: rgba(132, 204, 22, 0.32); color: #a3e635; }
         [data-theme="light"] .meta-chip.wan-chip { color: #3f6212; }
-        .meta-chip.storage-chip {
-          background: rgba(6, 182, 212, 0.09); border-color: rgba(6, 182, 212, 0.26); color: #38bdf8;
-        }
+        .meta-chip.storage-chip { background: rgba(6, 182, 212, 0.09); border-color: rgba(6, 182, 212, 0.26); color: #38bdf8; }
         [data-theme="light"] .meta-chip.storage-chip { color: #0369a1; }
         .meta-chip.copyable { cursor: pointer; transition: all 0.15s ease; }
         .meta-chip.copyable:hover { border-color: var(--accent-cyan); color: var(--text-primary); background: var(--bg-pill-hover); }
@@ -307,56 +356,48 @@ data:
         .btn-secondary:hover { background: var(--bg-pill-hover); color: var(--text-primary); border-color: var(--border-strong); }
 
         /* Progress Bars */
-        .progress-track {
-          width: 100%; height: 7px; border-radius: 999px; background: var(--bg-track); overflow: hidden;
-        }
-        .progress-fill {
-          height: 100%; border-radius: 999px; transition: width 0.35s ease;
-        }
+        .progress-track { width: 100%; height: 7px; border-radius: 999px; background: var(--bg-track); overflow: hidden; }
+        .progress-fill { height: 100%; border-radius: 999px; transition: width 0.35s ease; }
 
-        /* Storage Section */
+        /* Storage View */
         .nas-banner {
           background: linear-gradient(135deg, rgba(6, 182, 212, 0.11) 0%, rgba(99, 102, 241, 0.08) 100%), var(--bg-card);
           border: 1px solid var(--border-subtle); border-radius: 16px; padding: 1.1rem 1.3rem;
           margin-bottom: 1rem; display: flex; flex-direction: column; gap: 0.65rem; box-shadow: var(--shadow-card);
         }
-        .nas-banner-top {
-          display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.75rem;
-        }
-        .nas-title { font-weight: 700; font-size: 0.94rem; display: flex; align-items: center; gap: 0.55rem; }
+        .nas-banner-top { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.75rem; }
+        .nas-title { font-weight: 700; font-size: 0.94rem; display: flex; align-items: center; gap: 0.55rem; flex-wrap: wrap; }
         .nas-stats { font-family: var(--font-mono); font-size: 0.78rem; color: var(--text-secondary); display: flex; gap: 1.2rem; flex-wrap: wrap; }
 
-        .storage-grid {
-          display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 0.9rem;
-        }
+        .storage-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 0.95rem; }
         .storage-card {
-          background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: 15px;
-          padding: 1rem 1.1rem; display: flex; flex-direction: column; gap: 0.72rem; box-shadow: var(--shadow-card);
+          background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: 16px;
+          padding: 1.05rem 1.15rem; display: flex; flex-direction: column; gap: 0.75rem; box-shadow: var(--shadow-card);
+          transition: transform 0.18s ease, border-color 0.18s ease;
         }
+        .storage-card:hover { transform: translateY(-2px); border-color: var(--border-strong); }
         .storage-top { display: flex; align-items: center; justify-content: space-between; gap: 0.65rem; }
         .storage-app { display: flex; align-items: center; gap: 0.65rem; min-width: 0; }
         .storage-icon {
-          width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; flex-shrink: 0;
+          width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; flex-shrink: 0;
           background: color-mix(in srgb, var(--vol-accent, #6366f1) 16%, transparent);
           border: 1px solid color-mix(in srgb, var(--vol-accent, #6366f1) 35%, transparent);
           color: var(--vol-accent, #6366f1);
         }
         .storage-icon svg { width: 18px; height: 18px; }
-        .storage-app-name { font-size: 0.92rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .storage-app-name { font-size: 0.94rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .storage-pvc-name { font-family: var(--font-mono); font-size: 0.7rem; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .storage-numbers {
-          display: flex; align-items: baseline; justify-content: space-between; font-family: var(--font-mono); font-size: 0.76rem;
-        }
-        .storage-used-val { font-weight: 700; color: var(--text-primary); font-size: 0.85rem; }
+        .storage-numbers { display: flex; align-items: baseline; justify-content: space-between; font-family: var(--font-mono); font-size: 0.76rem; }
+        .storage-used-val { font-weight: 700; color: var(--text-primary); font-size: 0.86rem; }
 
-        /* Upgraded Nodes Telemetry Grid */
-        .nodes-grid {
-          display: grid; grid-template-columns: repeat(auto-fill, minmax(305px, 1fr)); gap: 0.95rem;
-        }
+        /* Nodes Telemetry View */
+        .nodes-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(315px, 1fr)); gap: 0.95rem; }
         .node-card {
           background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: 16px;
-          padding: 1.05rem 1.15rem; display: flex; flex-direction: column; gap: 0.82rem; box-shadow: var(--shadow-card);
+          padding: 1.08rem 1.18rem; display: flex; flex-direction: column; gap: 0.82rem; box-shadow: var(--shadow-card);
+          transition: transform 0.18s ease, border-color 0.18s ease;
         }
+        .node-card:hover { transform: translateY(-2px); border-color: var(--border-strong); }
         .node-top { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
         .node-name { font-weight: 700; font-size: 0.96rem; display: inline-flex; align-items: center; gap: 0.48rem; }
         .node-role {
@@ -370,9 +411,7 @@ data:
         }
         .node-metrics { display: flex; flex-direction: column; gap: 0.58rem; }
         .metric-row { display: flex; flex-direction: column; gap: 0.25rem; }
-        .metric-header {
-          display: flex; align-items: center; justify-content: space-between; font-family: var(--font-mono); font-size: 0.72rem;
-        }
+        .metric-header { display: flex; align-items: center; justify-content: space-between; font-family: var(--font-mono); font-size: 0.72rem; }
         .metric-label { color: var(--text-secondary); font-weight: 600; }
         .metric-val { color: var(--text-primary); }
 
@@ -413,7 +452,7 @@ data:
                 <span class="dns-chip">nexus.lan</span>
                 <span class="version-chip" id="k8sVersionChip">k3s</span>
               </h1>
-              <div class="brand-sub">Live Kubernetes Services, Node Telemetry &amp; Application Volume Directory</div>
+              <div class="brand-sub">Live Kubernetes Services, Platform Endpoints, Storage &amp; Node Telemetry</div>
             </div>
           </div>
 
@@ -460,7 +499,7 @@ data:
           </div>
         </header>
 
-        <!-- Hero & Vital Stats -->
+        <!-- Hero & Vital Stats (Click any card to switch to its tab) -->
         <section class="hero-grid">
           <div class="hero-welcome">
             <div class="greeting-row">
@@ -472,67 +511,51 @@ data:
             </div>
           </div>
 
-          <div class="stat-card">
-            <div class="stat-label"><span>Exposed Services</span><span class="pulse-dot"></span></div>
+          <div class="stat-card clickable" data-jump-tab="services" title="View Cluster Services">
+            <div class="stat-label"><span>Cluster Services</span><span class="pulse-dot"></span></div>
             <div class="stat-value" id="statServices">--</div>
             <div class="stat-sub" id="statServicesSub">Scanning MetalLB &amp; Ingress…</div>
           </div>
 
-          <div class="stat-card">
+          <div class="stat-card clickable" data-jump-tab="nodes" title="View K3s Node CPU, RAM &amp; Disk">
             <div class="stat-label"><span>Cluster Compute</span></div>
             <div class="stat-value" id="statCompute">--</div>
             <div class="stat-sub" id="statComputeSub">CPU &amp; Memory across 7 nodes</div>
           </div>
 
-          <div class="stat-card">
+          <div class="stat-card clickable" data-jump-tab="nodes" title="View K3s Cluster Nodes">
             <div class="stat-label"><span>Nodes &amp; Pods</span></div>
             <div class="stat-value" id="statNodes">--</div>
             <div class="stat-sub" id="statNodesSub">Control Plane + Workers</div>
           </div>
 
-          <div class="stat-card">
+          <div class="stat-card clickable" data-jump-tab="storage" title="View Application Storage &amp; Volumes">
             <div class="stat-label"><span>App Storage</span></div>
             <div class="stat-value" id="statStorage">--</div>
             <div class="stat-sub" id="statStorageSub">Persistent Volumes (NFS)</div>
           </div>
         </section>
 
-        <!-- Search & Category Filters -->
+        <!-- Primary Navigation Tabs -->
+        <nav class="main-tabs-shell" aria-label="Portal Views">
+          <div class="main-tabs" id="mainTabs" role="tablist"></div>
+        </nav>
+
+        <!-- Search & Contextual Sub-Filters -->
         <section class="controls-bar">
           <div class="search-box">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <circle cx="11" cy="11" r="8"></circle>
               <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
             </svg>
-            <input type="text" id="searchInput" class="search-input" placeholder="Filter services, IPs, volumes, namespaces… (Enter to launch)" autocomplete="off" />
+            <input type="text" id="searchInput" class="search-input" placeholder="Search active tab… (/ to focus, 1-4 to switch tabs)" autocomplete="off" />
             <span class="kbd-hint">/</span>
           </div>
           <div class="filter-pills" id="filterPills"></div>
         </section>
 
-        <!-- Services -->
-        <main id="servicesContainer"></main>
-
-        <!-- Application Storage & Persistent Volumes -->
-        <section id="storageSection" style="display:none;">
-          <div class="section-header">
-            <div class="section-title"><span>Application Storage &amp; Persistent Volumes</span></div>
-            <div class="section-line"></div>
-            <div class="section-summary" id="storageHeaderSummary"></div>
-          </div>
-          <div id="nasBannerContainer"></div>
-          <div class="storage-grid" id="storageGrid"></div>
-        </section>
-
-        <!-- K3s Nodes Telemetry -->
-        <section id="nodesSection" style="display:none;">
-          <div class="section-header">
-            <div class="section-title"><span>K3s Cluster Nodes · CPU, RAM &amp; Disk Usage</span></div>
-            <div class="section-line"></div>
-            <div class="section-summary" id="nodesHeaderSummary"></div>
-          </div>
-          <div class="nodes-grid" id="nodesGrid"></div>
-        </section>
+        <!-- Active Tab Viewport -->
+        <main id="tabViewport" class="tab-panel"></main>
 
         <footer class="footer">
           <div>Private Homelab Portal (<span class="mono">nexus.lan</span>) · Restricted to <span class="mono">192.168.0.0/16</span> &amp; <span class="mono">100.64.0.0/10</span></div>
@@ -564,20 +587,63 @@ data:
           cube: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>`
         };
 
-        const CATEGORIES = [
-          { id: "all", label: "All Services" },
+        const MAIN_TABS = [
+          {
+            id: "services",
+            label: "Cluster Services",
+            icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>`,
+          },
+          {
+            id: "internal",
+            label: "Platform & Internal Endpoints",
+            icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>`,
+          },
+          {
+            id: "storage",
+            label: "Application Storage",
+            icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>`,
+          },
+          {
+            id: "nodes",
+            label: "K3s Cluster Nodes",
+            icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="6" rx="2"/><rect x="2" y="15" width="20" height="6" rx="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></svg>`,
+          },
+        ];
+
+        const SERVICE_CATEGORIES = [
+          { id: "all", label: "All" },
           { id: "pinned", label: "★ Pinned" },
           { id: "network", label: "Network & Home" },
           { id: "media", label: "Media & Games" },
           { id: "printing", label: "3D Printing" },
           { id: "monitoring", label: "Observability" },
-          { id: "platform", label: "Platform & Internal" },
+          { id: "platform", label: "Platform" },
         ];
 
+        const VALID_TAB_IDS = new Set(MAIN_TABS.map((t) => t.id));
         let clusterState = { services: [], nodes: [], storageVolumes: [], nfsPool: null, cluster: {}, viewer: {} };
+        let initialHash = (window.location.hash || "").replace("#", "");
+        let activeTab = VALID_TAB_IDS.has(initialHash)
+          ? initialHash
+          : (localStorage.getItem("homelab_active_tab") || "services");
+        if (!VALID_TAB_IDS.has(activeTab)) activeTab = "services";
+
         let activeCategory = "all";
         let searchQuery = "";
         let pinnedIds = new Set(JSON.parse(localStorage.getItem("homelab_pinned_v1") || "[]"));
+
+        function setActiveTab(tabId) {
+          if (!VALID_TAB_IDS.has(tabId)) return;
+          activeTab = tabId;
+          activeCategory = "all";
+          localStorage.setItem("homelab_active_tab", tabId);
+          history.replaceState(null, "", `#${tabId}`);
+          const vp = document.getElementById("tabViewport");
+          vp.style.animation = "none";
+          void vp.offsetWidth;
+          vp.style.animation = "fadeSlideIn 0.2s ease-out";
+          renderAll();
+        }
 
         function escapeHtml(str) {
           return String(str ?? "")
@@ -660,7 +726,7 @@ data:
           });
         }
 
-        function matchesSearch(svc) {
+        function matchesServiceSearch(svc) {
           if (!searchQuery) return true;
           const q = searchQuery.toLowerCase();
           const haystack = [
@@ -673,34 +739,110 @@ data:
           return haystack.includes(q);
         }
 
+        function matchesVolumeSearch(vol) {
+          if (!searchQuery) return true;
+          const q = searchQuery.toLowerCase();
+          return [vol.appTitle, vol.name, vol.namespace, vol.storageClass, vol.capacityDisplay]
+            .filter(Boolean).join(" ").toLowerCase().includes(q);
+        }
+
+        function matchesNodeSearch(node) {
+          if (!searchQuery) return true;
+          const q = searchQuery.toLowerCase();
+          return [node.name, node.ip, node.osImage, node.kubeletVersion, ...(node.roles || [])]
+            .filter(Boolean).join(" ").toLowerCase().includes(q);
+        }
+
         function matchesCategory(svc) {
           if (activeCategory === "all") return true;
           if (activeCategory === "pinned") return pinnedIds.has(svc.id);
-          if (activeCategory === "platform") return svc.category === "platform" || svc.internalTier;
           return svc.category === activeCategory;
         }
 
-        function renderFilterPills() {
-          const wrap = document.getElementById("filterPills");
-          const services = clusterState.services || [];
-          const pillsHtml = CATEGORIES.filter((cat) => cat.id !== "pinned" || pinnedIds.size > 0)
-            .map((cat) => {
-              let count = 0;
-              if (cat.id === "all") count = services.length;
-              else if (cat.id === "pinned") count = services.filter((s) => pinnedIds.has(s.id)).length;
-              else if (cat.id === "platform") count = services.filter((s) => s.category === "platform" || s.internalTier).length;
-              else count = services.filter((s) => s.category === cat.id).length;
-              const active = activeCategory === cat.id ? "active" : "";
-              return `<button class="filter-pill ${active}" data-cat="${cat.id}"><span>${escapeHtml(cat.label)}</span><span class="pill-count">${count}</span></button>`;
-            }).join("");
+        function renderMainTabs() {
+          const allSvcs = clusterState.services || [];
+          const exposedCount = allSvcs.filter((s) => !s.internalTier && matchesServiceSearch(s)).length;
+          const internalCount = allSvcs.filter((s) => s.internalTier && matchesServiceSearch(s)).length;
+          const storageCount = (clusterState.storageVolumes || []).filter(matchesVolumeSearch).length;
+          const nodesCount = (clusterState.nodes || []).filter(matchesNodeSearch).length;
 
-          const jumpLinks = `
-            <a class="filter-pill" href="#storageSection">💾 Volumes <span class="pill-count">${(clusterState.storageVolumes || []).length}</span></a>
-            <a class="filter-pill" href="#nodesSection">🖥️ Nodes <span class="pill-count">${(clusterState.nodes || []).length}</span></a>
-          `;
-          wrap.innerHTML = pillsHtml + jumpLinks;
-          wrap.querySelectorAll("button.filter-pill").forEach((btn) => {
-            btn.addEventListener("click", () => { activeCategory = btn.dataset.cat; renderAll(); });
+          const counts = {
+            services: exposedCount,
+            internal: internalCount,
+            storage: storageCount,
+            nodes: nodesCount,
+          };
+
+          const wrap = document.getElementById("mainTabs");
+          wrap.innerHTML = MAIN_TABS.map((t) => {
+            const isActive = activeTab === t.id;
+            return `
+              <button
+                class="main-tab ${isActive ? "active" : ""}"
+                role="tab"
+                aria-selected="${isActive}"
+                data-tab="${t.id}"
+              >
+                ${t.icon}
+                <span>${escapeHtml(t.label)}</span>
+                <span class="tab-badge">${counts[t.id]}</span>
+              </button>
+            `;
+          }).join("");
+
+          wrap.querySelectorAll(".main-tab").forEach((btn) => {
+            btn.addEventListener("click", () => setActiveTab(btn.dataset.tab));
+          });
+        }
+
+        function renderSubFilters() {
+          const wrap = document.getElementById("filterPills");
+          const searchInput = document.getElementById("searchInput");
+
+          if (activeTab === "storage") {
+            searchInput.placeholder = "Filter application volumes, PVC names, storage classes…";
+            wrap.innerHTML = "";
+            return;
+          }
+          if (activeTab === "nodes") {
+            searchInput.placeholder = "Filter K3s nodes by hostname, IP, role, OS…";
+            wrap.innerHTML = "";
+            return;
+          }
+
+          const isInternal = activeTab === "internal";
+          searchInput.placeholder = isInternal
+            ? "Filter platform & internal endpoints, ports, namespaces…"
+            : "Filter cluster services, IPs, domains… (Press Enter to launch)";
+
+          const pool = (clusterState.services || []).filter((s) =>
+            isInternal ? s.internalTier : !s.internalTier
+          );
+
+          const availableCats = SERVICE_CATEGORIES.filter((cat) => {
+            if (cat.id === "all") return true;
+            if (cat.id === "pinned") return pool.some((s) => pinnedIds.has(s.id));
+            return pool.some((s) => s.category === cat.id);
+          });
+
+          if (!availableCats.some((c) => c.id === activeCategory)) {
+            activeCategory = "all";
+          }
+
+          wrap.innerHTML = availableCats.map((cat) => {
+            let count = 0;
+            if (cat.id === "all") count = pool.length;
+            else if (cat.id === "pinned") count = pool.filter((s) => pinnedIds.has(s.id)).length;
+            else count = pool.filter((s) => s.category === cat.id).length;
+            const active = activeCategory === cat.id ? "active" : "";
+            return `<button class="filter-pill ${active}" data-cat="${cat.id}"><span>${escapeHtml(cat.label)}</span><span class="pill-count">${count}</span></button>`;
+          }).join("");
+
+          wrap.querySelectorAll(".filter-pill").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              activeCategory = btn.dataset.cat;
+              renderAll();
+            });
           });
         }
 
@@ -729,7 +871,7 @@ data:
             const hasUsed = svc.volumes.some((v) => v.usedBytes != null);
             const usedStr = hasUsed ? `${formatBytes(svc.storageUsedBytes)} / ` : "";
             const allocStr = formatBytes(svc.storageAllocatedBytes);
-            storageChip = `<span class="meta-chip storage-chip" title="Persistent Volume: ${escapeHtml(vNames)}">💾 ${escapeHtml(usedStr + allocStr)}</span>`;
+            storageChip = `<span class="meta-chip storage-chip copyable" data-goto-tab="storage" title="Persistent Volume: ${escapeHtml(vNames)} (click to inspect volumes)">💾 ${escapeHtml(usedStr + allocStr)}</span>`;
           }
 
           const tagChips = (svc.tags || []).slice(0, 2).map((t) => `<span class="meta-chip">${escapeHtml(t)}</span>`).join("");
@@ -808,60 +950,77 @@ data:
             });
           });
           container.querySelectorAll("[data-copy]").forEach((el) => {
-            el.addEventListener("click", (e) => { e.preventDefault(); copyText(el.dataset.copy, el.dataset.label || el.dataset.copy); });
+            el.addEventListener("click", (e) => {
+              e.preventDefault();
+              copyText(el.dataset.copy, el.dataset.label || el.dataset.copy);
+            });
           });
           container.querySelectorAll("[data-pin]").forEach((el) => {
             el.addEventListener("click", () => togglePin(el.dataset.pin));
           });
+          container.querySelectorAll("[data-goto-tab]").forEach((el) => {
+            el.addEventListener("click", () => setActiveTab(el.dataset.gotoTab));
+          });
         }
 
-        function renderServices() {
-          const container = document.getElementById("servicesContainer");
-          const filtered = (clusterState.services || []).filter((s) => matchesSearch(s) && matchesCategory(s));
+        function renderServiceTab(isInternal) {
+          const vp = document.getElementById("tabViewport");
+          const filtered = (clusterState.services || []).filter(
+            (s) => (isInternal ? s.internalTier : !s.internalTier) && matchesServiceSearch(s) && matchesCategory(s)
+          );
+
           if (filtered.length === 0) {
-            container.innerHTML = `<div class="empty-state">
-              <div style="font-size:1rem;font-weight:600;color:var(--text-primary);margin-bottom:0.35rem;">No matching cluster services</div>
-              <div style="font-size:0.84rem;">Try clearing your search query or switching category tabs.</div>
+            vp.innerHTML = `<div class="empty-state">
+              <div style="font-size:1rem;font-weight:600;color:var(--text-primary);margin-bottom:0.35rem;">No matching endpoints in this tab</div>
+              <div style="font-size:0.84rem;">Try clearing your search filter or checking the other tabs above.</div>
             </div>`;
             return;
           }
-          const pinnedList = activeCategory === "all" && !searchQuery ? filtered.filter((s) => pinnedIds.has(s.id)) : [];
-          const exposedList = filtered.filter((s) => !s.internalTier && !pinnedList.includes(s));
-          const internalList = filtered.filter((s) => s.internalTier && !pinnedList.includes(s));
+
+          const pinnedList = activeCategory === "all" && !searchQuery
+            ? filtered.filter((s) => pinnedIds.has(s.id))
+            : [];
+          const mainList = filtered.filter((s) => !pinnedList.includes(s));
 
           let html = "";
           if (pinnedList.length > 0) {
-            html += `<div class="section-header"><div class="section-title"><span>★ Pinned Favorites</span></div><div class="section-line"></div></div><div class="cards-grid">${pinnedList.map(renderCard).join("")}</div>`;
+            html += `
+              <div class="section-header">
+                <div class="section-title"><span>★ Pinned Favorites</span></div>
+                <div class="section-line"></div>
+              </div>
+              <div class="cards-grid" style="margin-bottom:1.5rem;">${pinnedList.map(renderCard).join("")}</div>
+            `;
           }
-          if (exposedList.length > 0) {
-            html += `<div class="section-header"><div class="section-title"><span>Cluster Services (${exposedList.length})</span></div><div class="section-line"></div></div><div class="cards-grid">${exposedList.map(renderCard).join("")}</div>`;
+
+          const heading = isInternal
+            ? `Platform &amp; Internal Cluster Endpoints (${mainList.length})`
+            : `Cluster Services (${mainList.length})`;
+
+          if (mainList.length > 0) {
+            html += `
+              <div class="section-header">
+                <div class="section-title"><span>${heading}</span></div>
+                <div class="section-line"></div>
+              </div>
+              <div class="cards-grid">${mainList.map(renderCard).join("")}</div>
+            `;
           }
-          if (internalList.length > 0) {
-            html += `<div class="section-header"><div class="section-title"><span>Platform &amp; Internal Cluster Endpoints (${internalList.length})</span></div><div class="section-line"></div></div><div class="cards-grid">${internalList.map(renderCard).join("")}</div>`;
-          }
-          container.innerHTML = html;
-          wireInteractions(container);
+
+          vp.innerHTML = html;
+          wireInteractions(vp);
         }
 
-        function renderStorage() {
-          const vols = clusterState.storageVolumes || [];
+        function renderStorageTab() {
+          const vp = document.getElementById("tabViewport");
+          const vols = (clusterState.storageVolumes || []).filter(matchesVolumeSearch);
           const pool = clusterState.nfsPool;
           const c = clusterState.cluster || {};
-          const section = document.getElementById("storageSection");
-          const grid = document.getElementById("storageGrid");
-          const bannerWrap = document.getElementById("nasBannerContainer");
 
-          if (!vols.length) {
-            section.style.display = "none";
-            return;
-          }
-          section.style.display = "block";
-          document.getElementById("storageHeaderSummary").textContent =
-            `${vols.length} PVCs · ${formatBytes(c.pvcUsedBytes)} used / ${formatBytes(c.pvcAllocatedBytes)} provisioned`;
-
+          let bannerHtml = "";
           if (pool) {
             const pct = Math.min(100, Math.max(0, pool.usedPercent || 0));
-            bannerWrap.innerHTML = `
+            bannerHtml = `
               <div class="nas-banner">
                 <div class="nas-banner-top">
                   <div class="nas-title">
@@ -878,11 +1037,14 @@ data:
                 </div>
               </div>
             `;
-          } else {
-            bannerWrap.innerHTML = "";
           }
 
-          grid.innerHTML = vols.map((v) => {
+          if (!vols.length) {
+            vp.innerHTML = bannerHtml + `<div class="empty-state">No matching PersistentVolumeClaims found.</div>`;
+            return;
+          }
+
+          const cardsHtml = vols.map((v) => {
             const iconSvg = ICONS[v.appIcon] || ICONS.cube;
             const pct = v.usedPercent != null ? Math.min(100, Math.max(0.8, v.usedPercent)) : 0;
             const usedText = v.usedBytes != null
@@ -923,6 +1085,16 @@ data:
               </div>
             `;
           }).join("");
+
+          vp.innerHTML = `
+            <div class="section-header">
+              <div class="section-title"><span>Application Storage &amp; Persistent Volumes</span></div>
+              <div class="section-line"></div>
+              <div class="section-summary">${vols.length} PVCs · ${formatBytes(c.pvcUsedBytes)} used / ${formatBytes(c.pvcAllocatedBytes)} provisioned</div>
+            </div>
+            ${bannerHtml}
+            <div class="storage-grid">${cardsHtml}</div>
+          `;
         }
 
         function renderMetricBar(label, rightText, pct) {
@@ -941,18 +1113,17 @@ data:
           `;
         }
 
-        function renderNodes() {
-          const nodes = clusterState.nodes || [];
+        function renderNodesTab() {
+          const vp = document.getElementById("tabViewport");
+          const nodes = (clusterState.nodes || []).filter(matchesNodeSearch);
           const c = clusterState.cluster || {};
-          const section = document.getElementById("nodesSection");
-          const grid = document.getElementById("nodesGrid");
-          if (!nodes.length) { section.style.display = "none"; return; }
-          section.style.display = "block";
 
-          document.getElementById("nodesHeaderSummary").textContent =
-            `${c.cpuCoresTotal || "--"} vCPU · ${formatBytes(c.memUsedBytes)} / ${formatBytes(c.memTotalBytes)} RAM · ${formatBytes(c.nodeDiskUsedBytes)} / ${formatBytes(c.nodeDiskTotalBytes)} Disk`;
+          if (!nodes.length) {
+            vp.innerHTML = `<div class="empty-state">No matching K3s nodes found.</div>`;
+            return;
+          }
 
-          grid.innerHTML = nodes.map((n) => {
+          const cardsHtml = nodes.map((n) => {
             const isCp = (n.roles || []).includes("control-plane");
             const cpuText = n.cpuPercent != null
               ? `${n.cpuPercent}% · ${n.cpuCores} vCPU`
@@ -993,6 +1164,15 @@ data:
               </div>
             `;
           }).join("");
+
+          vp.innerHTML = `
+            <div class="section-header">
+              <div class="section-title"><span>K3s Cluster Nodes · CPU, RAM &amp; Disk Telemetry</span></div>
+              <div class="section-line"></div>
+              <div class="section-summary">${c.cpuCoresTotal || "--"} vCPU · ${formatBytes(c.memUsedBytes)} / ${formatBytes(c.memTotalBytes)} RAM · ${formatBytes(c.nodeDiskUsedBytes)} / ${formatBytes(c.nodeDiskTotalBytes)} Disk</div>
+            </div>
+            <div class="nodes-grid">${cardsHtml}</div>
+          `;
         }
 
         function renderStats() {
@@ -1035,12 +1215,18 @@ data:
               : "Persistent Volumes";
         }
 
+        function renderActiveViewport() {
+          if (activeTab === "services") renderServiceTab(false);
+          else if (activeTab === "internal") renderServiceTab(true);
+          else if (activeTab === "storage") renderStorageTab();
+          else if (activeTab === "nodes") renderNodesTab();
+        }
+
         function renderAll() {
           renderStats();
-          renderFilterPills();
-          renderServices();
-          renderStorage();
-          renderNodes();
+          renderMainTabs();
+          renderSubFilters();
+          renderActiveViewport();
         }
 
         async function fetchCluster(force = false) {
@@ -1060,6 +1246,12 @@ data:
           }
         }
 
+        // Hero card tab shortcuts
+        document.querySelectorAll("[data-jump-tab]").forEach((card) => {
+          card.addEventListener("click", () => setActiveTab(card.dataset.jumpTab));
+        });
+
+        // Theme
         const savedTheme = localStorage.getItem("homelab_theme") || "dark";
         document.documentElement.setAttribute("data-theme", savedTheme);
         document.getElementById("themeBtn").addEventListener("click", () => {
@@ -1069,20 +1261,36 @@ data:
           localStorage.setItem("homelab_theme", next);
         });
 
+        // Search & Keyboard Shortcuts (/, Ctrl+K, 1-4 tabs)
         const searchInput = document.getElementById("searchInput");
-        searchInput.addEventListener("input", (e) => { searchQuery = e.target.value.trim(); renderServices(); });
+        searchInput.addEventListener("input", (e) => {
+          searchQuery = e.target.value.trim();
+          renderMainTabs();
+          renderActiveViewport();
+        });
         searchInput.addEventListener("keydown", (e) => {
-          if (e.key === "Escape") { searchInput.value = ""; searchQuery = ""; searchInput.blur(); renderServices(); }
-          else if (e.key === "Enter") {
-            const firstLink = document.querySelector("#servicesContainer a.btn-primary");
+          if (e.key === "Escape") {
+            searchInput.value = "";
+            searchQuery = "";
+            searchInput.blur();
+            renderMainTabs();
+            renderActiveViewport();
+          } else if (e.key === "Enter") {
+            const firstLink = document.querySelector("#tabViewport a.btn-primary");
             if (firstLink) window.open(firstLink.href, "_blank", "noopener,noreferrer");
           }
         });
 
         window.addEventListener("keydown", (e) => {
-          if ((e.key === "/" || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k")) && document.activeElement !== searchInput) {
+          if (document.activeElement === searchInput) return;
+          if (e.key === "/" || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k")) {
             e.preventDefault();
             searchInput.focus();
+          } else if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+            if (e.key === "1") setActiveTab("services");
+            else if (e.key === "2") setActiveTab("internal");
+            else if (e.key === "3") setActiveTab("storage");
+            else if (e.key === "4") setActiveTab("nodes");
           }
         });
 
