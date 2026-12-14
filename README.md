@@ -36,7 +36,7 @@ flowchart TD
         direction LR
         APP_PORTAL["Homelab Portal<br>• Nexus Dashboard (nexus.lan)"]:::app
         APP_NET["Network &amp; Smart Home<br>• AdGuard Home (adguard.internal)<br>• Home Assistant (homeassist.internal)"]:::app
-        APP_MEDIA["Media &amp; Games<br>• Jellyfin (jellyfin.internal / public)<br>• Minecraft Server (minecraft.internal)"]:::app
+        APP_MEDIA["Media &amp; Games<br>• Jellyfin (jellyfin.internal)<br>• Minecraft Server (minecraft.internal)"]:::app
         APP_PRINT["3D Printing Tools<br>• BambuBuddy (bambuddy.internal)<br>• Bambu Studio Slicer API"]:::app
     end
 
@@ -63,7 +63,7 @@ flowchart TD
     subgraph CLIENTS ["Client Layer"]
         LAN_CLIENTS["Local LAN Devices (192.168.0.0/24)"]:::client
         TS_CLIENTS["Remote Tailscale Devices (Split DNS: internal &amp; lan)"]:::client
-        PUB_CLIENTS["Public Internet (Jellyfin only)"]:::client
+        PUB_CLIENTS["Public Internet (Minecraft WAN :25565 only)"]:::client
     end
 
     subgraph INGRESS_LAYER ["Network Ingress, DNS &amp; Perimeter"]
@@ -105,8 +105,8 @@ flowchart TD
     LAN_CLIENTS -->|App Traffic| MLB
     LAN_CLIENTS -->|Web UI :8006| PVE_HOSTS
 
-    PUB_CLIENTS -->|jellyfin.outrunjanko.com| CF_TUNNEL
-    CF_TUNNEL -->|ClusterIP only| SVC_MEDIA
+    PUB_CLIENTS -.->|Optional future tunnel routes| CF_TUNNEL
+    CF_TUNNEL -.->|ClusterIP only (no Proxmox/LAN)| SVC_MEDIA
 
     VIP --> CP_NODES
     MLB --> K8S_SERVICES
@@ -128,7 +128,7 @@ All internal services are resolved via **AdGuard Home (`192.168.0.213`)** on the
 | **Nexus Dashboard** | `http://nexus.lan` | `192.168.0.218:80` | LAN & Tailscale only |
 | **AdGuard Home** | `http://adguard.internal` | `192.168.0.213:80` / `:53` | LAN & Tailscale |
 | **BambuBuddy** | `http://bambuddy.internal` | `192.168.0.214:80` | LAN & Tailscale |
-| **Jellyfin** | `http://jellyfin.internal` | `192.168.0.215:80` | LAN, Tailscale, & Cloudflare Tunnel (`jellyfin.outrunjanko.com`) |
+| **Jellyfin** | `http://jellyfin.internal` | `192.168.0.215:80` | **LAN & Tailscale only** (no Cloudflare exposure) |
 | **Home Assistant** | `http://homeassist.internal` | `192.168.0.216:80` | LAN & Tailscale |
 | **Grafana** | `http://grafana.internal` | `192.168.0.220:80` | LAN & Tailscale |
 | **Proxmox VE** | `https://proxmox.internal:8006` | `192.168.0.203:8006` (`node1`–`node4`: `.200`–`.203`) | **LAN & Tailscale only** (no Cloudflare exposure) |

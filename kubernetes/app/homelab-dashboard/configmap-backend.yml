@@ -120,7 +120,7 @@ data:
         "default/jellyfin-svc": {
             "title": "Jellyfin",
             "subtitle": "Media Streaming Server",
-            "description": "Self-hosted movies, shows, and music streaming server with direct LAN playback and TLS ingress.",
+            "description": "Self-hosted movies, shows, and music streaming server accessible over LAN and Tailscale.",
             "category": "media",
             "icon": "jellyfin",
             "accent": "#a855f7",
