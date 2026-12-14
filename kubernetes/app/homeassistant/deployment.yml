@@ -5,6 +5,8 @@ metadata:
   namespace: default
 spec:
   replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: homeassistant
@@ -23,10 +25,38 @@ spec:
       containers:
         - name: homeassistant-ct
           image: homeassistant/home-assistant:2026.8.0b1
+          command:
+            - python3
+            - -m
+            - homeassistant
+            - --config
+            - /config
+          env:
+            - name: HOME
+              value: "/config"
+            - name: TZ
+              value: "America/Los_Angeles"
           ports:
             - containerPort: 8123
               name: http
               protocol: TCP
+          resources:
+            requests:
+              cpu: 200m
+              memory: 512Mi
+            limits:
+              cpu: 1000m
+              memory: 2Gi
+          readinessProbe:
+            tcpSocket:
+              port: 8123
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: 8123
+            initialDelaySeconds: 30
+            periodSeconds: 20
           volumeMounts:
             - name: homeassistant-pvc           
               mountPath: /config     

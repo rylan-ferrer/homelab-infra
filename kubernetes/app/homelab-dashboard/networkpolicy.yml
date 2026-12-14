@@ -1,0 +1,54 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: homelab-dashboard-perimeter
+  namespace: homelab-dashboard
+  labels:
+    app: homelab-dashboard
+spec:
+  podSelector:
+    matchLabels:
+      app: homelab-dashboard
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: 8080
+      from:
+        # Local LAN & Tailscale Subnet Router (node1 advertises 192.168.0.0/24)
+        - ipBlock:
+            cidr: 192.168.0.0/16
+        # Direct Tailscale CGNAT Mesh
+        - ipBlock:
+            cidr: 100.64.0.0/10
+  egress:
+    # Allow DNS resolution inside cluster
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+      to:
+        - ipBlock:
+            cidr: 10.42.0.0/16
+        - ipBlock:
+            cidr: 10.43.0.0/16
+    # Allow read-only Kubernetes API, Prometheus, & internal cluster health/latency probes
+    - to:
+        - ipBlock:
+            cidr: 10.42.0.0/16
+        - ipBlock:
+            cidr: 10.43.0.0/16
+        - ipBlock:
+            cidr: 192.168.0.0/16
+    # Allow rotating WAN IP lookup strictly via Cloudflare 1.1.1.1 / 1.0.0.1 HTTPS trace
+    - ports:
+        - protocol: TCP
+          port: 443
+      to:
+        - ipBlock:
+            cidr: 1.1.1.1/32
+        - ipBlock:
+            cidr: 1.0.0.1/32

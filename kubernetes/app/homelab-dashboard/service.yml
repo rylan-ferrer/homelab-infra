@@ -1,0 +1,20 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: homelab-dashboard-svc
+  namespace: homelab-dashboard
+  labels:
+    app: homelab-dashboard
+  annotations:
+    metallb.io/loadBalancerIPs: 192.168.0.218
+spec:
+  type: LoadBalancer
+  # Preserves true client IP (192.168.0.0/16 LAN or 100.64.0.0/10 Tailscale) without kube-proxy SNAT
+  externalTrafficPolicy: Local
+  selector:
+    app: homelab-dashboard
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+      protocol: TCP

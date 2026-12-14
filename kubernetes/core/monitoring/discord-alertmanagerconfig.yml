@@ -1,0 +1,38 @@
+apiVersion: monitoring.coreos.com/v1alpha1
+kind: AlertmanagerConfig
+metadata:
+  name: homelab-discord
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack
+spec:
+  route:
+    receiver: discord-homelab
+    groupBy:
+      - alertname
+      - node
+      - nodename
+      - namespace
+      - pod
+    groupWait: 10s
+    groupInterval: 1m
+    repeatInterval: 4h
+    matchers:
+      - name: channel
+        matchType: "="
+        value: discord
+  receivers:
+    - name: discord-homelab
+      discordConfigs:
+        - apiURL:
+            name: discord-webhook-secret
+            key: webhook-url
+          sendResolved: true
+          username: "Homelab Sentinel"
+          title: >-
+            {{ if eq .Status "firing" }}🔴 [FIRING{{ if gt (len .Alerts.Firing) 1 }} x{{ len .Alerts.Firing }}{{ end }}]{{ else }}🟢 [RESOLVED]{{ end }} {{ (index .Alerts 0).Annotations.summary }}
+          message: |-
+            {{ range .Alerts -}}
+            **Status:** `{{ .Status | toUpper }}` · **Severity:** `{{ .Labels.severity | toUpper }}`
+            {{ .Annotations.description }}
+            {{ end }}
