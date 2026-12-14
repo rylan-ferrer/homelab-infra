@@ -1,6 +1,6 @@
 # homelab-infra
-Repo to house my infrastructure for my homelab 
 
+Infrastructure-as-Code repository for my 4-node Proxmox VE and 7-node HA K3s homelab cluster.
 
 ## Architecture
 
@@ -14,28 +14,30 @@ flowchart TD
     classDef platform fill:#2f855a,stroke:#276749,stroke-width:2px,color:#fff;
     classDef app fill:#4a5568,stroke:#718096,stroke-width:1px,color:#fff;
 
-    subgraph Layer1 ["1. Bare Metal & Hypervisor"]
-        PVE["Proxmox VE Host<br><small>setup-scripts/ (Host configs & temp tracking)</small>"]:::hypervisor
+    subgraph Layer1 ["1. Bare Metal & Hypervisor (LAN / Tailscale Only)"]
+        PVE["Proxmox VE Cluster (node1–node4)<br><small>setup-scripts/ · Tailscale Subnet Router (node1) · NFS NAS (node4)</small>"]:::hypervisor
     end
 
-    subgraph Layer2 ["2. Automation & VM Provisioning"]
-        TF["Terraform & Cloud-Init<br><small>Provisions Control-Plane & Worker VMs</small>"]:::infra
-        ANS["Ansible Playbooks<br><small>Installs & configures k3s cluster</small>"]:::infra
+    subgraph Layer2 ["2. Provisioning & Configuration (IaC)"]
+        TF["Terraform<br><small>Proxmox VMs (infrastructure/terraform/) &amp; Tailscale Split DNS (tailscale/)</small>"]:::infra
+        ANS["Ansible Playbooks<br><small>k3s-install.yml · monitoring.yml · apps-and-dns.yml</small>"]:::infra
     end
 
     subgraph Layer3 ["3. K3s Kubernetes Platform"]
-        VIP["kube-vip<br><small>Virtual IP / HA</small>"]:::platform
-        MLB["MetalLB<br><small>Load Balancer</small>"]:::platform
-        CERT["cert-manager<br><small>Let's Encrypt TLS</small>"]:::platform
+        VIP["kube-vip<br><small>Control-Plane HA VIP (.211)</small>"]:::platform
+        MLB["MetalLB<br><small>LoadBalancer Pool (.212–.253)</small>"]:::platform
+        CERT["cert-manager<br><small>Let's Encrypt DNS-01</small>"]:::platform
+        CF["cloudflared + NetworkPolicy<br><small>Public Tunnel (Proxmox &amp; LAN Blocked)</small>"]:::platform
         NFS["nfs-provisioner<br><small>Dynamic PVC Storage</small>"]:::platform
+        MON["Monitoring Stack<br><small>Prometheus · Grafana · PVE Exporter · Discord Alerts</small>"]:::platform
     end
 
     subgraph Layer4 ["4. Application Workloads"]
         direction LR
-        APP_PORTAL["Homelab Portal<br>• Nexus Dashboard (LAN/Tailscale)"]:::app
-        APP_NET["Network & Smart Home<br>• AdGuard Home<br>• Home Assistant"]:::app
-        APP_MEDIA["Media & Games<br>• Jellyfin<br>• Minecraft Server"]:::app
-        APP_PRINT["3D Printing Tools<br>• Bambuddy<br>• Bambu Studio<br>• OrcaSlicer"]:::app
+        APP_PORTAL["Homelab Portal<br>• Nexus Dashboard (nexus.lan)"]:::app
+        APP_NET["Network &amp; Smart Home<br>• AdGuard Home (adguard.internal)<br>• Home Assistant (homeassist.internal)"]:::app
+        APP_MEDIA["Media &amp; Games<br>• Jellyfin (jellyfin.internal / public)<br>• Minecraft Server (minecraft.internal)"]:::app
+        APP_PRINT["3D Printing Tools<br>• BambuBuddy (bambuddy.internal)<br>• Bambu Studio Slicer API"]:::app
     end
 
     %% Flow Connections
@@ -59,46 +61,141 @@ flowchart TD
     classDef storage fill:#b45309,stroke:#f59e0b,stroke-width:2px,color:#fff;
 
     subgraph CLIENTS ["Client Layer"]
-        LAN_CLIENTS["Local LAN Clients / Devices"]:::client
+        LAN_CLIENTS["Local LAN Devices (192.168.0.0/24)"]:::client
+        TS_CLIENTS["Remote Tailscale Devices (Split DNS: internal &amp; lan)"]:::client
+        PUB_CLIENTS["Public Internet (Jellyfin only)"]:::client
     end
 
-    subgraph INGRESS_LAYER ["Network Ingress & IP Management"]
-        DNS["AdGuard Home<br><small>DNS Resolution / Ad Blocking</small>"]:::edge
-        VIP["kube-vip<br><small>Control-Plane HA / API Virtual IP</small>"]:::lb
-        MLB["MetalLB<br><small>Service LoadBalancer IP Pool</small>"]:::lb
-        CERT["cert-manager<br><small>Let's Encrypt TLS Termination</small>"]:::edge
+    subgraph INGRESS_LAYER ["Network Ingress, DNS &amp; Perimeter"]
+        TS_ROUTER["node1 Tailscale Subnet Router<br><small>Advertises 192.168.0.0/24</small>"]:::edge
+        DNS["AdGuard Home (192.168.0.213)<br><small>LAN &amp; Tailscale Split DNS (*.internal / *.lan)</small>"]:::edge
+        CF_TUNNEL["Cloudflare Tunnel (cloudflared)<br><small>Egress NetworkPolicy blocks Proxmox &amp; LAN</small>"]:::edge
+        VIP["kube-vip (192.168.0.211)<br><small>K3s HA API Virtual IP</small>"]:::lb
+        MLB["MetalLB (192.168.0.212–.253)<br><small>L2 LoadBalancer IP Pool</small>"]:::lb
     end
 
-    subgraph CLUSTER_VMS ["K3s Node Network (Proxmox VMs)"]
+    subgraph CLUSTER_VMS ["K3s Cluster &amp; Proxmox Hosts"]
         direction TB
-        CP_NODES["K3s Control-Plane Node(s)"]:::k8s
-        WORKER_NODES["K3s Worker Node(s)"]:::k8s
+        CP_NODES["K3s Control-Plane (k3s-cp-1..3)"]:::k8s
+        WORKER_NODES["K3s Workers (k3s-worker-1..4)"]:::k8s
+        PVE_HOSTS["Proxmox VE Hosts (.200–.203)<br><small>Strictly LAN / Tailscale Only</small>"]:::k8s
     end
 
     subgraph STORAGE_NET ["Storage Layer"]
-        NFS_SERVER["NFS Server / NAS"]:::storage
-        NFS_PROV["nfs-provisioner<br><small>K3s Dynamic StorageClass</small>"]:::storage
+        NFS_SERVER["NFS Server / NAS (node4 · 192.168.0.202)"]:::storage
+        NFS_PROV["nfs-provisioner<br><small>Dynamic StorageClass</small>"]:::storage
     end
 
-    subgraph K8S_SERVICES ["Exposed Services & Applications"]
+    subgraph K8S_SERVICES ["Exposed Applications"]
         direction LR
-        SVC_HOME["Home Assistant<br><small>Web UI / IoT Traffic</small>"]:::k8s
-        SVC_MEDIA["Jellyfin / Minecraft<br><small>Media Streaming & Gaming</small>"]:::k8s
-        SVC_PRINT["Bambu Stack<br><small>Bambuddy / Studio / OrcaSlicer</small>"]:::k8s
+        SVC_PORTAL["Nexus Dashboard · Grafana<br><small>LAN &amp; Tailscale Only</small>"]:::k8s
+        SVC_HOME["Home Assistant · AdGuard<br><small>LAN &amp; Tailscale</small>"]:::k8s
+        SVC_MEDIA["Jellyfin · Minecraft<br><small>LAN / Tailscale / Public</small>"]:::k8s
+        SVC_PRINT["BambuBuddy · Slicer API<br><small>LAN &amp; Tailscale</small>"]:::k8s
     end
 
     %% Networking Flow
-    LAN_CLIENTS -->|DNS Queries :53| DNS
-    LAN_CLIENTS -->|kubectl / K8s API Traffic| VIP
-    LAN_CLIENTS -->|App HTTP/HTTPS/TCP Traffic| MLB
+    TS_CLIENTS -->|Split DNS &amp; 192.168.0.0/24| TS_ROUTER
+    TS_ROUTER --> DNS
+    TS_ROUTER --> MLB
+    TS_ROUTER --> PVE_HOSTS
+
+    LAN_CLIENTS -->|DNS :53| DNS
+    LAN_CLIENTS -->|kubectl :6443| VIP
+    LAN_CLIENTS -->|App Traffic| MLB
+    LAN_CLIENTS -->|Web UI :8006| PVE_HOSTS
+
+    PUB_CLIENTS -->|jellyfin.outrunjanko.com| CF_TUNNEL
+    CF_TUNNEL -->|ClusterIP only| SVC_MEDIA
 
     VIP --> CP_NODES
-    MLB --> CERT
-    CERT --> K8S_SERVICES
-
-    CP_NODES <-->|Flannel / CNI Overlay| WORKER_NODES
+    MLB --> K8S_SERVICES
+    CP_NODES <-->|Flannel CNI| WORKER_NODES
     WORKER_NODES --- K8S_SERVICES
 
-    K8S_SERVICES -.->|"Persistent Volumes (RWX/RWO)"| NFS_PROV
-    NFS_PROV <-->|NFS Protocol :2049| NFS_SERVER
+    K8S_SERVICES -.->|PVCs| NFS_PROV
+    NFS_PROV <-->|NFS :2049| NFS_SERVER
 ```
+
+---
+
+## Internal DNS & Tailscale Split DNS Directory
+
+All internal services are resolved via **AdGuard Home (`192.168.0.213`)** on the local LAN and over **Tailscale Split DNS** (`internal` and `lan` → `192.168.0.213`, routed through the `node1` Tailscale subnet router advertising `192.168.0.0/24`).
+
+| Service | Local / Tailscale Address | IP & Port | Exposure |
+| --- | --- | --- | --- |
+| **Nexus Dashboard** | `http://nexus.lan` | `192.168.0.218:80` | LAN & Tailscale only |
+| **AdGuard Home** | `http://adguard.internal` | `192.168.0.213:80` / `:53` | LAN & Tailscale |
+| **BambuBuddy** | `http://bambuddy.internal` | `192.168.0.214:80` | LAN & Tailscale |
+| **Jellyfin** | `http://jellyfin.internal` | `192.168.0.215:80` | LAN, Tailscale, & Cloudflare Tunnel (`jellyfin.outrunjanko.com`) |
+| **Home Assistant** | `http://homeassist.internal` | `192.168.0.216:80` | LAN & Tailscale |
+| **Grafana** | `http://grafana.internal` | `192.168.0.220:80` | LAN & Tailscale |
+| **Proxmox VE** | `https://proxmox.internal:8006` | `192.168.0.203:8006` (`node1`–`node4`: `.200`–`.203`) | **LAN & Tailscale only** (no Cloudflare exposure) |
+| **Minecraft Server** | `minecraft.internal:25565` | `192.168.0.217:25565` | LAN, Tailscale, & Public WAN `:25565` |
+
+---
+
+## Security Perimeter
+
+- **Proxmox VE is private-only:** No Cloudflare Tunnel or public DNS record points to Proxmox, and `setup-scripts/proxmox-node-setup.sh` ensures no host-level `cloudflared` daemon runs on Proxmox nodes.
+- **Cloudflare Tunnel Egress Lock-down (`kubernetes/core/cloudflared/networkpolicy.yml`):** Restricts `cloudflared` pods in K3s so they can only connect to Cloudflare Edge (`7844/TCP+UDP`, `443/TCP`), CoreDNS (`53`), in-cluster workloads (excluding the Kubernetes API `10.43.0.1`), and the MetalLB pool (excluding Nexus Dashboard `.218`). All Proxmox hosts (`192.168.0.200`–`.203`), `kube-vip` (`.211`), and Tailscale (`100.64.0.0/10`) are blocked at the network policy layer.
+- **Nexus Dashboard Perimeter (`kubernetes/app/homelab-dashboard/`):** Enforces LAN/Tailscale-only access via `externalTrafficPolicy: Local`, a strict `NetworkPolicy`, and application-level source IP + anti-tunnel header validation.
+
+---
+
+## Environment Rebuild Guide
+
+### 1. Prepare Proxmox Physical Hosts
+Run on each Proxmox node (`node1`–`node4`) after fresh install:
+```bash
+sudo ./setup-scripts/proxmox-node-setup.sh
+```
+Join Tailscale:
+- On **`node1`** (subnet router for LAN & AdGuard Split DNS):
+  ```bash
+  sudo tailscale up --authkey=<your-key> --ssh --advertise-routes=192.168.0.0/24
+  ```
+- On **`node2`–`node4`**:
+  ```bash
+  sudo tailscale up --authkey=<your-key> --ssh
+  ```
+
+### 2. Provision VMs & Tailscale Networking with Terraform
+1. **Provision K3s control-plane & worker VMs** (auto-generates `configuration/ansible/inventory/hosts.yml`):
+   ```bash
+   cd infrastructure/terraform
+   terraform init
+   terraform apply
+   ```
+2. **Apply Tailscale MagicDNS, Split DNS (`internal` & `lan` → `192.168.0.213`), and `node1` subnet route approval:**
+   ```bash
+   export TAILSCALE_API_KEY="<your-tailscale-api-key>"
+   cd infrastructure/terraform/tailscale
+   terraform init
+   terraform apply
+   ```
+
+### 3. Bootstrap K3s, Monitoring, Apps, & AdGuard Rewrites with Ansible
+```bash
+cd configuration/ansible
+
+# 1. Install HA K3s, kube-vip, cert-manager, cloudflared (+ egress NetworkPolicy), MetalLB, & Tailscale
+ansible-playbook -i inventory/hosts.yml playbooks/k3s-install.yml --ask-vault-pass
+
+# 2. Deploy kube-prometheus-stack (Prometheus, Alertmanager, Grafana) & Proxmox VE Exporter
+ansible-playbook -i inventory/hosts.yml playbooks/monitoring.yml --ask-vault-pass
+
+# 3. Deploy NFS provisioner, AdGuard Home (+ all LAN/Tailscale DNS rewrites), Nexus Dashboard, & all apps
+ansible-playbook -i inventory/hosts.yml playbooks/apps-and-dns.yml
+```
+
+---
+
+## Repository Layout
+
+- `setup-scripts/` — Bare-metal Proxmox host bootstrap (`proxmox-node-setup.sh`) and CPU thermal UI patch (`pve-cpu-temp.sh`).
+- `infrastructure/terraform/` — Proxmox VM templates, HA K3s control-plane & worker VM definitions, plus `infrastructure/terraform/tailscale/` for Tailscale Split DNS & subnet routing.
+- `configuration/ansible/` — Playbooks for K3s installation (`k3s-install.yml`), observability (`monitoring.yml`), and full app + AdGuard DNS rewrite deployment (`apps-and-dns.yml`).
+- `kubernetes/core/` — Core platform manifests (`kube-vip`, `metallb`, `cert-manager`, `cloudflared`, `nfs-provisioner`, `pve-exporter`, `monitoring`, `antigravity`).
+- `kubernetes/app/` — Application stacks (`adguard-home`, `homelab-dashboard`, `bambuddy`, `jellyfin`, `homeassistant`, `minecraft`).

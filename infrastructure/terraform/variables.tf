@@ -41,8 +41,8 @@ variable "proxmox_ssh_password" {
 }
 
 variable "proxmox_endpoint" {
-    description = "Node3 url"
-    type = string
+  description = "Local LAN or Tailscale Proxmox VE API URL for node3 (e.g. https://192.168.0.200:8006 — never a public Cloudflare domain)"
+  type        = string
 }
 
 variable "gateway_ip" {
@@ -52,9 +52,9 @@ variable "gateway_ip" {
 }
 
 variable "dns_ip" {
-  description = "IP for DNS resolution"
+  description = "IP(s) for DNS resolution (e.g. AdGuard Home at 192.168.0.213)"
   type        = list(string)
-  sensitive   = true      
+  sensitive   = true
 }
 
 

@@ -19,9 +19,24 @@ echo "deb http://download.proxmox.com/debian/pve trixie pve-no-subscription" \
 
 apt-get update
 
+echo "----Ensuring Proxmox is NOT exposed via a host Cloudflare Tunnel----"
+if systemctl list-unit-files cloudflared.service >/dev/null 2>&1; then
+  systemctl disable --now cloudflared.service || true
+fi
+
+echo "----Enabling IP forwarding for Tailscale subnet routing----"
+cat <<'EOF' > /etc/sysctl.d/99-tailscale.conf
+net.ipv4.ip_forward = 1
+net.ipv6.conf.all.forwarding = 1
+EOF
+sysctl -p /etc/sysctl.d/99-tailscale.conf
+
 echo "----Installing Tailscale----"
 curl -fsSL https://tailscale.com/install.sh | sh
 
 echo "--- Setup Complete ---"
-echo "Run 'tailscale up --authkey=<your-key> --ssh' next to join the tailnet."
-echo "(Auth key intentionally not automated here - keep it out of shell history/scripts.)"
+echo "Next steps (auth key intentionally not automated here - keep it out of scripts):"
+echo "  On node1 (Tailscale LAN subnet router for AdGuard Split DNS):"
+echo "    tailscale up --authkey=<your-key> --ssh --advertise-routes=192.168.0.0/24"
+echo "  On node2 / node3 / node4:"
+echo "    tailscale up --authkey=<your-key> --ssh"

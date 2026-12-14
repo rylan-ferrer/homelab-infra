@@ -101,6 +101,7 @@ data:
             "order": 20,
             "preferred_port": 80,
             "scheme": "http",
+            "extra_links": [{"label": "grafana.internal", "url": "http://grafana.internal"}],
             "tags": ["Dashboards", "Proxmox + K3s"],
         },
         "default/bambuddy-svc": {

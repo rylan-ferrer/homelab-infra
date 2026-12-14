@@ -1,0 +1,133 @@
+---
+- name: Deploy Core Platform Services, Applications, and AdGuard DNS Rewrites
+  hosts: k3s-cp-1
+  become: true
+  vars:
+    remote_manifest_dir: /tmp/homelab-k8s
+    adguard_dns_rewrites:
+      - domain: nexus.lan
+        answer: 192.168.0.218
+      - domain: adguard.internal
+        answer: 192.168.0.213
+      - domain: bambuddy.internal
+        answer: 192.168.0.214
+      - domain: jellyfin.internal
+        answer: 192.168.0.215
+      - domain: homeassist.internal
+        answer: 192.168.0.216
+      - domain: grafana.internal
+        answer: 192.168.0.220
+      - domain: proxmox.internal
+        answer: 192.168.0.203
+      - domain: minecraft.internal
+        answer: 192.168.0.217
+
+  tasks:
+    - name: Stage Kubernetes manifests on control-plane node
+      copy:
+        src: "{{ playbook_dir }}/../../../kubernetes/"
+        dest: "{{ remote_manifest_dir }}/"
+        mode: "0644"
+
+    - name: Deploy NFS dynamic storage provisioner
+      ansible.builtin.shell:
+        cmd: k3s kubectl apply -f "{{ remote_manifest_dir }}/core/nfs-provisioner/nfs-provisioner.yml"
+      register: nfs_result
+      changed_when: "'unchanged' not in nfs_result.stdout"
+
+    - name: Enforce Cloudflare Tunnel egress NetworkPolicy (blocks Proxmox & non-MetalLB LAN)
+      ansible.builtin.shell:
+        cmd: k3s kubectl apply -k "{{ remote_manifest_dir }}/core/cloudflared"
+      register: cf_netpol_result
+      changed_when: "'unchanged' not in cf_netpol_result.stdout"
+
+    - name: Deploy AdGuard Home
+      ansible.builtin.shell:
+        cmd: k3s kubectl apply -k "{{ remote_manifest_dir }}/app/adguard-home"
+      register: adguard_deploy_result
+      changed_when: "'unchanged' not in adguard_deploy_result.stdout"
+
+    - name: Wait for AdGuard Home rollout
+      ansible.builtin.shell:
+        cmd: k3s kubectl rollout status deployment/adguard-home -n adguard-home --timeout=120s
+      changed_when: false
+
+    - name: Ensure AdGuard Home DNS rewrites for LAN & Tailscale Split DNS
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          set -euo pipefail
+          AG_POD=$(k3s kubectl get pod -n adguard-home -l app=adguard-home -o jsonpath='{.items[0].metadata.name}')
+          DESIRED='{{ adguard_dns_rewrites | to_json }}'
+          k3s kubectl exec -n adguard-home "$AG_POD" -- cat /adguard/data/AdGuardHome.yaml > /tmp/AdGuardHome.yaml.orig
+          python3 - /tmp/AdGuardHome.yaml.orig /tmp/AdGuardHome.yaml.new "$DESIRED" <<'PYEOF'
+          import json, sys
+          orig_path, new_path, desired_json = sys.argv[1], sys.argv[2], sys.argv[3]
+          desired = json.loads(desired_json)
+          text = open(orig_path, "r", encoding="utf-8").read()
+          missing = [r for r in desired if f"domain: {r['domain']}" not in text]
+          if not missing:
+              print("UNCHANGED")
+              sys.exit(0)
+          lines = text.splitlines(keepends=True)
+          out = []
+          inserted = False
+          for line in lines:
+              out.append(line)
+              if not inserted and line.strip() == "rewrites:":
+                  for r in missing:
+                      out.append(f"    - domain: {r['domain']}\n")
+                      out.append(f"      answer: {r['answer']}\n")
+                      out.append("      enabled: true\n")
+                  inserted = True
+          if not inserted:
+              raise SystemExit("Could not locate 'rewrites:' section in AdGuardHome.yaml")
+          open(new_path, "w", encoding="utf-8").write("".join(out))
+          print("CHANGED:" + ",".join(r["domain"] for r in missing))
+          PYEOF
+      register: adguard_rewrite_check
+      changed_when: "'CHANGED:' in adguard_rewrite_check.stdout"
+
+    - name: Apply updated AdGuardHome.yaml and reload AdGuard Home
+      when: "'CHANGED:' in adguard_rewrite_check.stdout"
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          set -euo pipefail
+          AG_POD=$(k3s kubectl get pod -n adguard-home -l app=adguard-home -o jsonpath='{.items[0].metadata.name}')
+          k3s kubectl exec -i -n adguard-home "$AG_POD" -- sh -c 'cat > /adguard/data/AdGuardHome.yaml' < /tmp/AdGuardHome.yaml.new
+          k3s kubectl rollout restart deployment/adguard-home -n adguard-home
+          k3s kubectl rollout status deployment/adguard-home -n adguard-home --timeout=90s
+      changed_when: true
+
+    - name: Clean up temporary AdGuard config files
+      file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /tmp/AdGuardHome.yaml.orig
+        - /tmp/AdGuardHome.yaml.new
+
+    - name: Deploy application stacks via Kustomize
+      ansible.builtin.shell:
+        cmd: k3s kubectl apply -k "{{ remote_manifest_dir }}/{{ item }}"
+      loop:
+        - app/homelab-dashboard
+        - app/bambuddy
+        - app/jellyfin
+        - app/homeassistant
+        - app/minecraft
+      register: app_deploy_results
+      changed_when: "'unchanged' not in app_deploy_results.stdout"
+
+    - name: Deploy monitoring Discord alerting and pre-reboot notifier manifests
+      ansible.builtin.shell:
+        cmd: k3s kubectl apply -k "{{ remote_manifest_dir }}/core/monitoring"
+      register: monitoring_extra_result
+      changed_when: "'unchanged' not in monitoring_extra_result.stdout"
+      ignore_errors: true
+
+    - name: Remove staged Kubernetes manifests
+      file:
+        path: "{{ remote_manifest_dir }}"
+        state: absent
