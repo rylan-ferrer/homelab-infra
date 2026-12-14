@@ -1,0 +1,78 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cloudflared-egress-perimeter
+  namespace: cloudflared
+  labels:
+    app: cloudflared
+spec:
+  podSelector:
+    matchLabels:
+      app: cloudflared
+  policyTypes:
+    - Ingress
+    - Egress
+  # Deny all inbound traffic to cloudflared pods (tunnel connections are outbound-only)
+  ingress: []
+  egress:
+    # 1. Allow DNS resolution via K3s CoreDNS
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+      to:
+        - ipBlock:
+            cidr: 10.42.0.0/16
+        - ipBlock:
+            cidr: 10.43.0.0/16
+
+    # 2. Allow outbound Cloudflare Edge tunnel connections (public internet only).
+    # Explicitly excludes all RFC1918 LAN, Tailscale CGNAT, and link-local ranges so
+    # cloudflared cannot reach Proxmox VE hosts (192.168.0.200-203) or any private host.
+    - ports:
+        - protocol: TCP
+          port: 7844
+        - protocol: UDP
+          port: 7844
+        - protocol: TCP
+          port: 443
+      to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 100.64.0.0/10
+              - 169.254.0.0/16
+
+    # 3. Allow forwarding to in-cluster K3s workloads (e.g., Traefik Ingress & ClusterIP apps),
+    # excluding the Kubernetes API server ClusterIP (10.43.0.1/32).
+    - to:
+        - ipBlock:
+            cidr: 10.42.0.0/16
+        - ipBlock:
+            cidr: 10.43.0.0/16
+            except:
+              - 10.43.0.1/32
+
+    # 4. Allow forwarding ONLY to the MetalLB LoadBalancer IP pool (192.168.0.212-192.168.0.253),
+    # excluding the LAN/Tailscale-only Nexus dashboard (192.168.0.218/32).
+    # All Proxmox VE hypervisors (192.168.0.200-192.168.0.203, including proxmox.internal:8006),
+    # kube-vip (192.168.0.211:6443), K3s host VMs, and Tailscale IPs (100.64.0.0/10) are BLOCKED.
+    - to:
+        - ipBlock:
+            cidr: 192.168.0.212/30
+        - ipBlock:
+            cidr: 192.168.0.216/29
+            except:
+              - 192.168.0.218/32
+        - ipBlock:
+            cidr: 192.168.0.224/28
+        - ipBlock:
+            cidr: 192.168.0.240/29
+        - ipBlock:
+            cidr: 192.168.0.248/30
+        - ipBlock:
+            cidr: 192.168.0.252/31

@@ -153,6 +153,18 @@
           EOF
       changed_when: true
 
+    - name: Copy Cloudflare Tunnel egress NetworkPolicy manifest
+      copy:
+        src: "{{ playbook_dir }}/../../../kubernetes/core/cloudflared/networkpolicy.yml"
+        dest: /tmp/cloudflared-networkpolicy.yml
+        mode: "0644"
+
+    - name: Apply Cloudflare Tunnel egress NetworkPolicy (blocks Proxmox and non-MetalLB LAN access)
+      ansible.builtin.shell:
+        cmd: kubectl apply -f /tmp/cloudflared-networkpolicy.yml
+      register: cloudflared_netpol_result
+      changed_when: "'unchanged' not in cloudflared_netpol_result.stdout"
+
 - name: Join remaining control-plane nodes
   hosts: k3s-cp-2:k3s-cp-3
   become: true
