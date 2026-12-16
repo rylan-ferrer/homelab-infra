@@ -1081,7 +1081,7 @@ data:
         ];
 
         const VALID_TAB_IDS = new Set(MAIN_TABS.map((t) => t.id));
-        let clusterState = { services: [], nodes: [], proxmox: null, storageVolumes: [], nfsPool: null, cluster: {}, viewer: {} };
+        let clusterState = { services: [], nodes: [], proxmox: null, storageVolumes: [], nfsPool: null, nfsPools: [], cluster: {}, viewer: {} };
         let initialHash = (window.location.hash || "").replace("#", "");
         let activeTab = VALID_TAB_IDS.has(initialHash)
           ? initialHash
@@ -1608,16 +1608,19 @@ data:
         function renderStorageTab() {
           const vp = document.getElementById("tabViewport");
           const vols = (clusterState.storageVolumes || []).filter(matchesVolumeSearch);
-          const pool = clusterState.nfsPool;
+          const pools = (clusterState.nfsPools && clusterState.nfsPools.length)
+            ? clusterState.nfsPools
+            : (clusterState.nfsPool ? [clusterState.nfsPool] : []);
 
           let bannerHtml = "";
-          if (pool) {
+          for (const pool of pools) {
             const pct = Math.min(100, Math.max(0, pool.usedPercent || 0));
-            bannerHtml = `
+            const title = pool.label || "Shared NFS Storage Pool";
+            bannerHtml += `
               <div class="summary-banner">
                 <div class="banner-top">
                   <div class="banner-title">
-                    <span>Shared NFS Storage Pool</span>
+                    <span>${escapeHtml(title)}</span>
                     <span class="chip">${escapeHtml(pool.server)}:${escapeHtml(pool.exportPath)}</span>
                   </div>
                   <div class="banner-metrics">

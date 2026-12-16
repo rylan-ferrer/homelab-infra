@@ -34,13 +34,22 @@ data:
     STATIC_DIR = os.environ.get("STATIC_DIR", "/app/static")
     NFS_INSPECT_ROOT = os.environ.get("NFS_INSPECT_ROOT", "/mnt/nfs-apps")
     NFS_EXPORT_PREFIX = os.environ.get("NFS_EXPORT_PREFIX", "/srv/nfs/k8s-apps")
+    NFS_MEDIA_INSPECT_ROOT = os.environ.get("NFS_MEDIA_INSPECT_ROOT", "/mnt/nfs-media")
+    NFS_MEDIA_EXPORT_PREFIX = os.environ.get("NFS_MEDIA_EXPORT_PREFIX", "/srv/nfs/jellyfin-media")
+    NFS_INSPECT_MOUNTS = [
+        (NFS_EXPORT_PREFIX.rstrip("/"), NFS_INSPECT_ROOT, "App Config NFS Pool"),
+        (NFS_MEDIA_EXPORT_PREFIX.rstrip("/"), NFS_MEDIA_INSPECT_ROOT, "Media Library NFS Pool"),
+    ]
     PROMETHEUS_URL = os.environ.get(
         "PROMETHEUS_URL",
         "http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090",
     )
 
     DASHBOARD_SELF_SERVICES = {("homelab-dashboard", "homelab-dashboard-svc")}
-    DASHBOARD_SELF_PVCS = {("homelab-dashboard", "homelab-dashboard-nfs-inspector-pvc")}
+    DASHBOARD_SELF_PVCS = {
+        ("homelab-dashboard", "homelab-dashboard-nfs-inspector-pvc"),
+        ("homelab-dashboard", "homelab-dashboard-nfs-media-inspector-pvc"),
+    }
 
     PROXMOX_KNOWN_HOSTS = {
         "node1": {"ip": "192.168.0.203", "role": "Hypervisor · Tailscale Router", "dns": "https://proxmox.internal:8006"},
@@ -807,6 +816,7 @@ data:
         total = 0
         partial = False
         visited = 0
+        seen_inodes: set[tuple[int, int]] = set()
         stack = [path]
         while stack:
             cur = stack.pop()
@@ -823,6 +833,10 @@ data:
                                 stack.append(entry.path)
                             else:
                                 st = entry.stat(follow_symlinks=False)
+                                inode_key = (st.st_dev, st.st_ino)
+                                if inode_key in seen_inodes:
+                                    continue
+                                seen_inodes.add(inode_key)
                                 total += st.st_size
                         except PermissionError:
                             partial = True
@@ -836,49 +850,72 @@ data:
 
 
     def get_cached_dir_usage(nfs_path: str, force: bool = False) -> tuple[int | None, bool]:
-        if not nfs_path or not os.path.isdir(NFS_INSPECT_ROOT):
+        if not nfs_path:
             return None, False
-        if not nfs_path.startswith(NFS_EXPORT_PREFIX):
-            return None, False
-        rel = nfs_path[len(NFS_EXPORT_PREFIX) :].lstrip("/")
-        if not rel:
-            return None, False
-        local_dir = os.path.join(NFS_INSPECT_ROOT, rel)
-        if not os.path.exists(local_dir):
-            return None, False
+        norm_path = nfs_path.rstrip("/")
+        for export_prefix, inspect_root, _label in NFS_INSPECT_MOUNTS:
+            if not export_prefix or not os.path.isdir(inspect_root):
+                continue
+            if norm_path == export_prefix:
+                # Dedicated filesystem root export (e.g. /srv/nfs/jellyfin-media): use exact statvfs
+                try:
+                    st = os.statvfs(inspect_root)
+                    total = st.f_frsize * st.f_blocks
+                    free = st.f_frsize * st.f_bfree
+                    if total <= 0:
+                        return None, False
+                    return max(0, total - free), False
+                except OSError:
+                    return None, False
+            if norm_path.startswith(export_prefix + "/"):
+                rel = norm_path[len(export_prefix) :].lstrip("/")
+                local_dir = os.path.join(inspect_root, rel)
+                if not os.path.exists(local_dir):
+                    return None, False
+                now = time.monotonic()
+                with _DIR_SIZE_LOCK:
+                    cached = _DIR_SIZE_CACHE.get(local_dir)
+                    if not force and cached and (now - cached[0]) < DIR_SIZE_TTL_SECONDS:
+                        return cached[1], cached[2]
+                used_bytes, partial = walk_dir_bytes(local_dir)
+                with _DIR_SIZE_LOCK:
+                    _DIR_SIZE_CACHE[local_dir] = (time.monotonic(), used_bytes, partial)
+                return used_bytes, partial
+        return None, False
 
-        now = time.monotonic()
-        with _DIR_SIZE_LOCK:
-            cached = _DIR_SIZE_CACHE.get(local_dir)
-            if not force and cached and (now - cached[0]) < DIR_SIZE_TTL_SECONDS:
-                return cached[1], cached[2]
 
-        used_bytes, partial = walk_dir_bytes(local_dir)
-        with _DIR_SIZE_LOCK:
-            _DIR_SIZE_CACHE[local_dir] = (time.monotonic(), used_bytes, partial)
-        return used_bytes, partial
+    def get_nfs_pools() -> list[dict]:
+        pools = []
+        for export_prefix, inspect_root, label in NFS_INSPECT_MOUNTS:
+            if not export_prefix or not os.path.isdir(inspect_root):
+                continue
+            try:
+                st = os.statvfs(inspect_root)
+                total = st.f_frsize * st.f_blocks
+                avail = st.f_frsize * st.f_bavail
+                free = st.f_frsize * st.f_bfree
+                if total <= 0:
+                    continue
+                used = max(0, total - free)
+                pools.append(
+                    {
+                        "label": label,
+                        "server": "192.168.0.202",
+                        "exportPath": export_prefix,
+                        "totalBytes": total,
+                        "usedBytes": used,
+                        "availBytes": avail,
+                        "usedPercent": round((used / total) * 100.0, 1),
+                    }
+                )
+            except OSError:
+                continue
+        return pools
 
 
     def get_nfs_pool_stats() -> dict | None:
-        if not os.path.isdir(NFS_INSPECT_ROOT):
-            return None
-        try:
-            st = os.statvfs(NFS_INSPECT_ROOT)
-            total = st.f_frsize * st.f_blocks
-            avail = st.f_frsize * st.f_bavail
-            if total <= 0:
-                return None
-            used = max(0, total - avail)
-            return {
-                "server": "192.168.0.202",
-                "exportPath": NFS_EXPORT_PREFIX,
-                "totalBytes": total,
-                "usedBytes": used,
-                "availBytes": avail,
-                "usedPercent": round((used / total) * 100.0, 1),
-            }
-        except OSError:
-            return None
+        pools = get_nfs_pools()
+        return pools[0] if pools else None
 
 
     def tcp_probe(host: str, port: int, timeout: float = 0.75) -> tuple[bool, float | None]:
@@ -1373,12 +1410,16 @@ data:
                 (entry, pool.submit(get_cached_dir_usage, entry["nfsPath"], force))
                 for entry in pvc_entries
             ]
+            seen_nfs_totals: set[str] = set()
             for entry, fut in size_futs:
                 used_bytes, partial = fut.result()
                 alloc = entry["allocatedBytes"]
-                total_pvc_allocated += alloc
-                if used_bytes is not None:
-                    total_pvc_used += used_bytes
+                nfs_dedup_key = (entry.get("nfsPath") or "").rstrip("/") or entry["id"]
+                if nfs_dedup_key not in seen_nfs_totals:
+                    seen_nfs_totals.add(nfs_dedup_key)
+                    total_pvc_allocated += alloc
+                    if used_bytes is not None:
+                        total_pvc_used += used_bytes
                 pct = (
                     round((used_bytes / alloc) * 100.0, 1)
                     if (used_bytes is not None and alloc > 0)
@@ -1429,7 +1470,8 @@ data:
 
         exposed_services = [s for s in discovered if not s["internalTier"]]
         online_exposed = sum(1 for s in exposed_services if s["status"] == "online")
-        nfs_pool = get_nfs_pool_stats()
+        nfs_pools = get_nfs_pools()
+        nfs_pool = nfs_pools[0] if nfs_pools else None
 
         return {
             "generatedAt": datetime.now(timezone.utc).isoformat(),
@@ -1461,6 +1503,7 @@ data:
                 "pvcUsedBytes": total_pvc_used,
             },
             "nfsPool": nfs_pool,
+            "nfsPools": nfs_pools,
             "storageVolumes": storage_volumes,
             "nodes": nodes_summary,
             "proxmox": proxmox_data,

@@ -31,3 +31,37 @@ spec:
   resources:
     requests:
       storage: 1Gi
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: homelab-dashboard-nfs-media-inspector-pv
+  labels:
+    app: homelab-dashboard
+spec:
+  capacity:
+    storage: 1Gi
+  accessModes:
+    - ReadOnlyMany
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  nfs:
+    server: 192.168.0.202
+    path: /srv/nfs/jellyfin-media
+    readOnly: true
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: homelab-dashboard-nfs-media-inspector-pvc
+  namespace: homelab-dashboard
+  labels:
+    app: homelab-dashboard
+spec:
+  accessModes:
+    - ReadOnlyMany
+  storageClassName: ""
+  volumeName: homelab-dashboard-nfs-media-inspector-pv
+  resources:
+    requests:
+      storage: 1Gi
