@@ -23,14 +23,14 @@ variable "split_dns_domains" {
   default     = ["internal", "lan"]
 }
 
-variable "subnet_router_hostname" {
-  description = "Tailscale hostname of the Proxmox subnet router advertising the LAN subnet"
-  type        = string
-  default     = "node1"
+variable "subnet_router_hostnames" {
+  description = "Tailscale hostnames of the HA Proxmox subnet routers advertising the homelab subnet"
+  type        = set(string)
+  default     = ["node1", "node2"]
 }
 
 variable "lan_subnet_cidrs" {
-  description = "LAN subnet CIDRs approved on the Tailscale subnet router"
+  description = "Homelab subnet CIDRs approved on the Tailscale HA subnet routers (192.168.0.192/26 covers .200-.253 and avoids /24 Wi-Fi conflicts)"
   type        = list(string)
-  default     = ["192.168.0.0/24"]
+  default     = ["192.168.0.192/26"]
 }

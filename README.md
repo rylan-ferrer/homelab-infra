@@ -15,7 +15,7 @@ flowchart TD
     classDef app fill:#4a5568,stroke:#718096,stroke-width:1px,color:#fff;
 
     subgraph Layer1 ["1. Bare Metal & Hypervisor (LAN / Tailscale Only)"]
-        PVE["Proxmox VE Cluster (node1–node4)<br><small>setup-scripts/ · Tailscale Subnet Router (node1) · NFS NAS (node4)</small>"]:::hypervisor
+        PVE["Proxmox VE Cluster (node1–node4)<br><small>setup-scripts/ · HA Tailscale Subnet Routers (node1 &amp; node2) · NFS NAS (node4)</small>"]:::hypervisor
     end
 
     subgraph Layer2 ["2. Provisioning & Configuration (IaC)"]
@@ -67,7 +67,7 @@ flowchart TD
     end
 
     subgraph INGRESS_LAYER ["Network Ingress, DNS &amp; Perimeter"]
-        TS_ROUTER["node1 Tailscale Subnet Router<br><small>Advertises 192.168.0.0/24</small>"]:::edge
+        TS_ROUTER["node1 &amp; node2 HA Tailscale Subnet Routers<br><small>Advertises 192.168.0.192/26 (.200–.253)</small>"]:::edge
         DNS["AdGuard Home (192.168.0.213)<br><small>LAN &amp; Tailscale Split DNS (*.internal / *.lan)</small>"]:::edge
         CF_TUNNEL["Cloudflare Tunnel (cloudflared)<br><small>Egress NetworkPolicy blocks Proxmox &amp; LAN</small>"]:::edge
         VIP["kube-vip (192.168.0.211)<br><small>K3s HA API Virtual IP</small>"]:::lb
@@ -95,7 +95,7 @@ flowchart TD
     end
 
     %% Networking Flow
-    TS_CLIENTS -->|Split DNS &amp; 192.168.0.0/24| TS_ROUTER
+    TS_CLIENTS -->|Split DNS &amp; 192.168.0.192/26| TS_ROUTER
     TS_ROUTER --> DNS
     TS_ROUTER --> MLB
     TS_ROUTER --> PVE_HOSTS
@@ -121,7 +121,7 @@ flowchart TD
 
 ## Internal DNS & Tailscale Split DNS Directory
 
-All internal services are resolved via **AdGuard Home (`192.168.0.213`)** on the local LAN and over **Tailscale Split DNS** (`internal` and `lan` → `192.168.0.213`, routed through the `node1` Tailscale subnet router advertising `192.168.0.0/24`).
+All internal services are resolved via **AdGuard Home (`192.168.0.213`)** on the local LAN and over **Tailscale Split DNS** (`internal` and `lan` → `192.168.0.213`, routed with HA failover through `node1` and `node2` advertising `192.168.0.192/26`).
 
 | Service | Local / Tailscale Address | IP & Port | Exposure |
 | --- | --- | --- | --- |
@@ -152,11 +152,11 @@ Run on each Proxmox node (`node1`–`node4`) after fresh install:
 sudo ./setup-scripts/proxmox-node-setup.sh
 ```
 Join Tailscale:
-- On **`node1`** (subnet router for LAN & AdGuard Split DNS):
+- On **`node1` & `node2`** (HA subnet routers for homelab `.200`–`.253` & AdGuard Split DNS, avoiding external `/24` Wi-Fi conflicts):
   ```bash
-  sudo tailscale up --authkey=<your-key> --ssh --advertise-routes=192.168.0.0/24
+  sudo tailscale up --authkey=<your-key> --ssh --advertise-routes=192.168.0.192/26
   ```
-- On **`node2`–`node4`**:
+- On **`node3`–`node4`**:
   ```bash
   sudo tailscale up --authkey=<your-key> --ssh
   ```
@@ -168,7 +168,7 @@ Join Tailscale:
    terraform init
    terraform apply
    ```
-2. **Apply Tailscale MagicDNS, Split DNS (`internal` & `lan` → `192.168.0.213`), and `node1` subnet route approval:**
+2. **Apply Tailscale MagicDNS, Split DNS (`internal` & `lan` → `192.168.0.213`), and HA `node1`/`node2` subnet route approval (`192.168.0.192/26`):**
    ```bash
    export TAILSCALE_API_KEY="<your-tailscale-api-key>"
    cd infrastructure/terraform/tailscale

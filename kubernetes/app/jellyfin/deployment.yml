@@ -53,6 +53,8 @@ spec:
               mountPath: /media
             - name: jellyfin-cache
               mountPath: /cache
+            - name: jellyfin-tmp
+              mountPath: /tmp
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -69,3 +71,6 @@ spec:
         - name: jellyfin-cache
           emptyDir:
             sizeLimit: 4Gi
+        - name: jellyfin-tmp
+          emptyDir:
+            sizeLimit: 1Gi

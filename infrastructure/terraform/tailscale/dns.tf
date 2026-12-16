@@ -15,13 +15,15 @@ resource "tailscale_dns_split_nameservers" "adguard_homelab" {
   nameservers = [var.adguard_dns_ip]
 }
 
-# Look up the Proxmox subnet router node (node1) and approve its 192.168.0.0/24 LAN route
+# Look up the HA Proxmox subnet router nodes (node1 & node2) and approve the homelab route on each
 data "tailscale_device" "subnet_router" {
-  hostname = var.subnet_router_hostname
+  for_each = var.subnet_router_hostnames
+  hostname = each.value
   wait_for = "60s"
 }
 
 resource "tailscale_device_subnet_routes" "homelab_lan" {
-  device_id = data.tailscale_device.subnet_router.node_id
+  for_each  = data.tailscale_device.subnet_router
+  device_id = each.value.node_id
   routes    = var.lan_subnet_cidrs
 }

@@ -36,7 +36,7 @@ curl -fsSL https://tailscale.com/install.sh | sh
 
 echo "--- Setup Complete ---"
 echo "Next steps (auth key intentionally not automated here - keep it out of scripts):"
-echo "  On node1 (Tailscale LAN subnet router for AdGuard Split DNS):"
-echo "    tailscale up --authkey=<your-key> --ssh --advertise-routes=192.168.0.0/24"
-echo "  On node2 / node3 / node4:"
+echo "  On node1 & node2 (HA Tailscale homelab subnet routers for AdGuard Split DNS):"
+echo "    tailscale up --authkey=<your-key> --ssh --advertise-routes=192.168.0.192/26"
+echo "  On node3 / node4:"
 echo "    tailscale up --authkey=<your-key> --ssh"
