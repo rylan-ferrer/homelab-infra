@@ -16,3 +16,9 @@ KSV-0014 kubernetes/app/homeassistant/deployment.yml
 
 # kube-vip requires elevated permissions to manage host VIPs and network tables
 KSV-0118 kubernetes/core/kube-vip/kube-vip.yml
+
+# Gluetun VPN native sidecar requires NET_ADMIN, root UID, and writable /etc for WireGuard, iptables killswitch, and DoT DNS
+KSV-0012 kubernetes/app/media-stack/qbittorrent/deployment.yml
+KSV-0014 kubernetes/app/media-stack/qbittorrent/deployment.yml
+KSV-0022 kubernetes/app/media-stack/qbittorrent/deployment.yml
+KSV-0118 kubernetes/app/media-stack/qbittorrent/deployment.yml

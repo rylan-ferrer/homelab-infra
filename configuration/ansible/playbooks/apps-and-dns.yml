@@ -21,6 +21,18 @@
         answer: 192.168.0.203
       - domain: minecraft.internal
         answer: 192.168.0.217
+      - domain: seerr.internal
+        answer: 192.168.0.221
+      - domain: radarr.internal
+        answer: 192.168.0.222
+      - domain: sonarr.internal
+        answer: 192.168.0.223
+      - domain: prowlarr.internal
+        answer: 192.168.0.224
+      - domain: qbittorrent.internal
+        answer: 192.168.0.225
+      - domain: bazarr.internal
+        answer: 192.168.0.226
 
   tasks:
     - name: Stage Kubernetes manifests on control-plane node
@@ -115,6 +127,7 @@
         - app/homelab-dashboard
         - app/bambuddy
         - app/jellyfin
+        - app/media-stack
         - app/homeassistant
         - app/minecraft
       register: app_deploy_results

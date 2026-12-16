@@ -36,7 +36,7 @@ flowchart TD
         direction LR
         APP_PORTAL["Homelab Portal<br>• Nexus Dashboard (nexus.lan)"]:::app
         APP_NET["Network &amp; Smart Home<br>• AdGuard Home (adguard.internal)<br>• Home Assistant (homeassist.internal)"]:::app
-        APP_MEDIA["Media &amp; Games<br>• Jellyfin (jellyfin.internal)<br>• Minecraft Server (minecraft.internal)"]:::app
+        APP_MEDIA["Media &amp; Games<br>• Jellyfin (jellyfin.internal) &amp; Arr Stack (media ns)<br>• Seerr · Radarr · Sonarr · Prowlarr · qBittorrent (ProtonVPN) · Bazarr<br>• Minecraft Server (minecraft.internal)"]:::app
         APP_PRINT["3D Printing Tools<br>• BambuBuddy (bambuddy.internal)<br>• Bambu Studio Slicer API"]:::app
     end
 
@@ -129,6 +129,12 @@ All internal services are resolved via **AdGuard Home (`192.168.0.213`)** on the
 | **AdGuard Home** | `http://adguard.internal` | `192.168.0.213:80` / `:53` | LAN & Tailscale |
 | **BambuBuddy** | `http://bambuddy.internal` | `192.168.0.214:80` | LAN & Tailscale |
 | **Jellyfin** | `http://jellyfin.internal` | `192.168.0.215:80` | **LAN & Tailscale only** (no Cloudflare exposure) |
+| **Seerr** | `http://seerr.internal` | `192.168.0.221:80` | **LAN & Tailscale only** (`media` ns) |
+| **Radarr** | `http://radarr.internal` | `192.168.0.222:80` | **LAN & Tailscale only** (`media` ns) |
+| **Sonarr** | `http://sonarr.internal` | `192.168.0.223:80` | **LAN & Tailscale only** (`media` ns) |
+| **Prowlarr** | `http://prowlarr.internal` | `192.168.0.224:80` | **LAN & Tailscale only** (`media` ns) |
+| **qBittorrent** | `http://qbittorrent.internal` | `192.168.0.225:80` | **LAN & Tailscale only** (`media` ns · Gluetun ProtonVPN) |
+| **Bazarr** | `http://bazarr.internal` | `192.168.0.226:80` | **LAN & Tailscale only** (`media` ns) |
 | **Home Assistant** | `http://homeassist.internal` | `192.168.0.216:80` | LAN & Tailscale |
 | **Grafana** | `http://grafana.internal` | `192.168.0.220:80` | LAN & Tailscale |
 | **Proxmox VE** | `https://proxmox.internal:8006` | `192.168.0.203:8006` (`node1`–`node4`: `.200`–`.203`) | **LAN & Tailscale only** (no Cloudflare exposure) |
@@ -198,4 +204,4 @@ ansible-playbook -i inventory/hosts.yml playbooks/apps-and-dns.yml
 - `infrastructure/terraform/` — Proxmox VM templates, HA K3s control-plane & worker VM definitions, plus `infrastructure/terraform/tailscale/` for Tailscale Split DNS & subnet routing.
 - `configuration/ansible/` — Playbooks for K3s installation (`k3s-install.yml`), observability (`monitoring.yml`), and full app + AdGuard DNS rewrite deployment (`apps-and-dns.yml`).
 - `kubernetes/core/` — Core platform manifests (`kube-vip`, `metallb`, `cert-manager`, `cloudflared`, `nfs-provisioner`, `pve-exporter`, `monitoring`, `antigravity`).
-- `kubernetes/app/` — Application stacks (`adguard-home`, `homelab-dashboard`, `bambuddy`, `jellyfin`, `homeassistant`, `minecraft`).
+- `kubernetes/app/` — Application stacks (`adguard-home`, `homelab-dashboard`, `bambuddy`, `jellyfin`, `media-stack`, `homeassistant`, `minecraft`).
