@@ -13,561 +13,999 @@ data:
       <meta charset="UTF-8" />
       <meta name="viewport" content="width=device-width, initial-scale=1.0" />
       <title>Nexus · Homelab Control Plane</title>
-      <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%236366f1'/%3E%3Cstop offset='100%25' stop-color='%2306b6d4'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='9' fill='url(%23g)'/%3E%3Cpath d='M16 6l8.66 5v10L16 26l-8.66-5V11L16 6z' fill='none' stroke='%23fff' stroke-width='2.2' stroke-linejoin='round'/%3E%3Ccircle cx='16' cy='16' r='3' fill='%23fff'/%3E%3C/svg%3E" />
+      <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23f4f4f5'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-family='system-ui,sans-serif' font-size='18' font-weight='800' fill='%2309090b'%3EN%3C/text%3E%3C/svg%3E" />
       <style>
         :root {
-          --bg-base: #06080f;
-          --bg-elevated: rgba(14, 19, 31, 0.78);
-          --bg-card: rgba(15, 21, 35, 0.74);
-          --bg-card-hover: rgba(20, 28, 46, 0.9);
-          --bg-pill: rgba(255, 255, 255, 0.048);
-          --bg-pill-hover: rgba(255, 255, 255, 0.095);
-          --bg-track: rgba(255, 255, 255, 0.075);
-          --border-subtle: rgba(255, 255, 255, 0.08);
-          --border-strong: rgba(255, 255, 255, 0.16);
-          --text-primary: #f1f5f9;
-          --text-secondary: #94a3b8;
-          --text-muted: #64748b;
-          --accent-primary: #6366f1;
-          --accent-cyan: #06b6d4;
-          --accent-emerald: #10b981;
-          --accent-amber: #f59e0b;
-          --accent-rose: #f43f5e;
-          --shadow-card: 0 14px 34px -12px rgba(0, 0, 0, 0.65);
-          --grid-dot: rgba(255, 255, 255, 0.05);
+          --bg: #09090b;
+          --rail: #0c0c0f;
+          --surface: #111115;
+          --surface-hover: #16161b;
+          --surface-subtle: #18181d;
+          --border: #232329;
+          --border-strong: #32323c;
+          --text: #f4f4f5;
+          --text-secondary: #a1a1aa;
+          --text-muted: #71717a;
+          --track: #222228;
+          --btn-primary-bg: #f4f4f5;
+          --btn-primary-fg: #09090b;
+          --btn-primary-hover: #e4e4e7;
+          --emerald: #34d399;
+          --emerald-bg: rgba(16, 185, 129, 0.11);
+          --emerald-border: rgba(16, 185, 129, 0.25);
+          --amber: #fbbf24;
+          --amber-bg: rgba(245, 158, 11, 0.11);
+          --amber-border: rgba(245, 158, 11, 0.26);
+          --rose: #fb7185;
+          --rose-bg: rgba(244, 63, 94, 0.11);
+          --rose-border: rgba(244, 63, 94, 0.26);
+          --indigo: #818cf8;
+          --indigo-bg: rgba(99, 102, 241, 0.12);
+          --indigo-border: rgba(99, 102, 241, 0.28);
+          --orange: #fb923c;
+          --orange-bg: rgba(249, 115, 22, 0.12);
+          --orange-border: rgba(249, 115, 22, 0.28);
           --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-          --font-mono: "JetBrains Mono", "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+          --font-mono: "JetBrains Mono", "SFMono-Regular", ui-monospace, Menlo, Consolas, monospace;
         }
 
         [data-theme="light"] {
-          --bg-base: #f4f7fb;
-          --bg-elevated: rgba(255, 255, 255, 0.86);
-          --bg-card: rgba(255, 255, 255, 0.9);
-          --bg-card-hover: rgba(255, 255, 255, 0.99);
-          --bg-pill: rgba(15, 23, 42, 0.05);
-          --bg-pill-hover: rgba(15, 23, 42, 0.09);
-          --bg-track: rgba(15, 23, 42, 0.08);
-          --border-subtle: rgba(15, 23, 42, 0.09);
-          --border-strong: rgba(15, 23, 42, 0.18);
-          --text-primary: #0f172a;
-          --text-secondary: #475569;
-          --text-muted: #64748b;
-          --shadow-card: 0 14px 30px -12px rgba(15, 23, 42, 0.11);
-          --grid-dot: rgba(15, 23, 42, 0.065);
+          --bg: #fafafa;
+          --rail: #f4f4f5;
+          --surface: #ffffff;
+          --surface-hover: #f8f8fa;
+          --surface-subtle: #f1f1f4;
+          --border: #e4e4e7;
+          --border-strong: #d4d4d8;
+          --text: #09090b;
+          --text-secondary: #52525b;
+          --text-muted: #71717a;
+          --track: #e4e4e7;
+          --btn-primary-bg: #18181b;
+          --btn-primary-fg: #fafafa;
+          --btn-primary-hover: #27272a;
+          --emerald: #059669;
+          --emerald-bg: rgba(16, 185, 129, 0.1);
+          --emerald-border: rgba(16, 185, 129, 0.28);
+          --amber: #b45309;
+          --amber-bg: rgba(245, 158, 11, 0.1);
+          --amber-border: rgba(245, 158, 11, 0.3);
+          --rose: #e11d48;
+          --rose-bg: rgba(244, 63, 94, 0.1);
+          --rose-border: rgba(244, 63, 94, 0.28);
+          --indigo: #4f46e5;
+          --indigo-bg: rgba(99, 102, 241, 0.1);
+          --indigo-border: rgba(99, 102, 241, 0.26);
+          --orange: #c2410c;
+          --orange-bg: rgba(249, 115, 22, 0.1);
+          --orange-border: rgba(249, 115, 22, 0.26);
         }
 
         * { box-sizing: border-box; margin: 0; padding: 0; }
-        html { scroll-behavior: smooth; }
+        html, body { height: 100%; }
         body {
-          background-color: var(--bg-base);
-          color: var(--text-primary);
+          background: var(--bg);
+          color: var(--text);
           font-family: var(--font-sans);
-          min-height: 100vh;
-          overflow-x: hidden;
+          font-size: 14px;
           line-height: 1.5;
           -webkit-font-smoothing: antialiased;
-          position: relative;
+          overflow-x: hidden;
         }
+        .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+        .tabular { font-variant-numeric: tabular-nums; }
 
-        .ambient-bg { position: fixed; inset: 0; z-index: -2; pointer-events: none; overflow: hidden; }
-        .ambient-orb { position: absolute; border-radius: 50%; filter: blur(110px); opacity: 0.24; animation: floatOrb 22s ease-in-out infinite alternate; }
-        [data-theme="light"] .ambient-orb { opacity: 0.14; }
-        .orb-1 { width: 560px; height: 560px; background: radial-gradient(circle, #6366f1 0%, transparent 70%); top: -180px; left: -120px; }
-        .orb-2 { width: 500px; height: 500px; background: radial-gradient(circle, #06b6d4 0%, transparent 70%); top: -100px; right: -140px; animation-delay: -7s; }
-        .orb-3 { width: 620px; height: 620px; background: radial-gradient(circle, #10b981 0%, transparent 70%); bottom: -260px; left: 30%; opacity: 0.14; animation-delay: -13s; }
-        .grid-overlay {
-          position: fixed; inset: 0; z-index: -1; pointer-events: none;
-          background-image: radial-gradient(var(--grid-dot) 1px, transparent 1px);
-          background-size: 26px 26px;
-          mask-image: linear-gradient(to bottom, rgba(0,0,0,0.95) 0%, rgba(0,0,0,0.35) 100%);
-          -webkit-mask-image: linear-gradient(to bottom, rgba(0,0,0,0.95) 0%, rgba(0,0,0,0.35) 100%);
-        }
-        @keyframes floatOrb { 0% { transform: translate(0, 0) scale(1); } 100% { transform: translate(36px, 28px) scale(1.08); } }
-        @keyframes fadeSlideIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
-
-        .container { max-width: 1360px; margin: 0 auto; padding: 1.65rem 1.5rem 4rem; }
-
-        /* Topbar */
-        .topbar {
-          display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap;
-          padding: 0.85rem 1.15rem; background: var(--bg-elevated); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
-          border: 1px solid var(--border-subtle); border-radius: 18px; margin-bottom: 1.35rem; box-shadow: var(--shadow-card);
-        }
-        .brand { display: flex; align-items: center; gap: 0.85rem; }
-        .brand-logo {
-          width: 40px; height: 40px; border-radius: 12px; background: linear-gradient(135deg, #6366f1 0%, #06b6d4 100%);
-          display: grid; place-items: center; box-shadow: 0 6px 20px -4px rgba(99, 102, 241, 0.55); flex-shrink: 0;
-        }
-        .brand-logo svg { width: 22px; height: 22px; color: #fff; }
-        .brand-text h1 { font-size: 1.06rem; font-weight: 700; letter-spacing: -0.02em; display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
-        .version-chip {
-          font-family: var(--font-mono); font-size: 0.68rem; font-weight: 500; padding: 0.12rem 0.48rem; border-radius: 999px;
-          background: rgba(99, 102, 241, 0.16); color: #818cf8; border: 1px solid rgba(99, 102, 241, 0.3);
-        }
-        .dns-chip {
-          font-family: var(--font-mono); font-size: 0.68rem; font-weight: 500; padding: 0.12rem 0.5rem; border-radius: 999px;
-          background: rgba(6, 182, 212, 0.14); color: #22d3ee; border: 1px solid rgba(6, 182, 212, 0.3);
-        }
-        [data-theme="light"] .version-chip { color: #4f46e5; }
-        [data-theme="light"] .dns-chip { color: #0e7490; }
-        .brand-sub { font-size: 0.78rem; color: var(--text-secondary); }
-        .topbar-right { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
-        .perimeter-pill, .wan-pill {
-          display: inline-flex; align-items: center; gap: 0.45rem; padding: 0.4rem 0.78rem; border-radius: 999px;
-          font-size: 0.75rem; font-weight: 500;
-        }
-        .perimeter-pill { background: rgba(16, 185, 129, 0.11); border: 1px solid rgba(16, 185, 129, 0.28); color: #34d399; }
-        .wan-pill {
-          background: rgba(132, 204, 22, 0.11); border: 1px solid rgba(132, 204, 22, 0.28); color: #a3e635;
-          cursor: pointer; transition: all 0.15s ease;
-        }
-        .wan-pill:hover { background: rgba(132, 204, 22, 0.2); }
-        [data-theme="light"] .perimeter-pill { color: #047857; }
-        [data-theme="light"] .wan-pill { color: #3f6212; }
-        .perimeter-pill svg, .wan-pill svg { width: 14px; height: 14px; flex-shrink: 0; }
-        .mono { font-family: var(--font-mono); }
-
-        .icon-btn {
-          display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem; height: 36px; padding: 0 0.75rem;
-          border-radius: 10px; border: 1px solid var(--border-subtle); background: var(--bg-pill); color: var(--text-secondary);
-          font-size: 0.78rem; font-weight: 500; cursor: pointer; transition: all 0.18s ease;
-        }
-        .icon-btn:hover { background: var(--bg-pill-hover); color: var(--text-primary); border-color: var(--border-strong); }
-        .icon-btn svg { width: 15px; height: 15px; }
-        .spinning svg { animation: spin 0.75s linear infinite; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
         @keyframes spin { to { transform: rotate(360deg); } }
+        @keyframes pulseLive { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
 
-        /* Hero Telemetry */
-        .hero-grid {
-          display: grid; grid-template-columns: 1.3fr repeat(4, 1fr); gap: 0.9rem; margin-bottom: 1.35rem;
-        }
-        @media (max-width: 1160px) { .hero-grid { grid-template-columns: repeat(2, 1fr); } .hero-welcome { grid-column: span 2; } }
-        @media (max-width: 600px) { .hero-grid { grid-template-columns: 1fr; } .hero-welcome { grid-column: span 1; } }
-
-        .hero-welcome, .stat-card {
-          background: var(--bg-card); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
-          border: 1px solid var(--border-subtle); border-radius: 16px; padding: 1.05rem 1.2rem; box-shadow: var(--shadow-card);
-        }
-        .hero-welcome {
-          display: flex; flex-direction: column; justify-content: space-between;
-          background: linear-gradient(135deg, rgba(99, 102, 241, 0.13) 0%, rgba(6, 182, 212, 0.06) 100%), var(--bg-card);
-        }
-        .stat-card.clickable {
-          cursor: pointer; transition: transform 0.18s ease, border-color 0.18s ease, background 0.18s ease;
-        }
-        .stat-card.clickable:hover {
-          transform: translateY(-2px); border-color: var(--border-strong); background: var(--bg-card-hover);
-        }
-        .greeting-row { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.35rem; }
-        .greeting-title { font-size: 1.16rem; font-weight: 700; letter-spacing: -0.02em; }
-        .clock-display {
-          font-family: var(--font-mono); font-size: 0.8rem; color: var(--text-secondary); padding: 0.18rem 0.52rem;
-          border-radius: 8px; background: var(--bg-pill); border: 1px solid var(--border-subtle);
-        }
-        .greeting-desc { font-size: 0.8rem; color: var(--text-secondary); }
-        .stat-card { display: flex; flex-direction: column; justify-content: space-between; gap: 0.4rem; }
-        .stat-label {
-          font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted);
-          font-weight: 600; display: flex; align-items: center; justify-content: space-between;
-        }
-        .stat-value { font-size: 1.35rem; font-weight: 700; letter-spacing: -0.03em; font-family: var(--font-mono); }
-        .stat-sub { font-size: 0.74rem; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-
-        .pulse-dot {
-          width: 8px; height: 8px; border-radius: 50%; background: var(--accent-emerald);
-          box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7); animation: pulseEmerald 2.2s infinite; display: inline-block;
-        }
-        @keyframes pulseEmerald {
-          0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.65); }
-          70% { box-shadow: 0 0 0 7px rgba(16, 185, 129, 0); }
-          100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
+        /* Shell Layout */
+        .app-shell {
+          display: flex;
+          min-height: 100vh;
+          width: 100%;
         }
 
-        /* Primary View Tabs Bar */
-        .main-tabs-shell {
-          display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap;
-          padding: 0.45rem; background: var(--bg-elevated); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
-          border: 1px solid var(--border-subtle); border-radius: 16px; margin-bottom: 1.15rem; box-shadow: var(--shadow-card);
-        }
-        .main-tabs {
-          display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap; flex: 1 1 auto;
-        }
-        .main-tab {
-          height: 42px; padding: 0 1.05rem; border-radius: 12px; border: 1px solid transparent;
-          background: transparent; color: var(--text-secondary); font-family: var(--font-sans);
-          font-size: 0.85rem; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 0.55rem;
-          transition: all 0.18s ease; position: relative;
-        }
-        .main-tab svg { width: 16px; height: 16px; flex-shrink: 0; opacity: 0.85; }
-        .main-tab:hover {
-          color: var(--text-primary); background: var(--bg-pill);
-        }
-        .main-tab.active {
-          background: linear-gradient(135deg, rgba(99, 102, 241, 0.22) 0%, rgba(6, 182, 212, 0.14) 100%);
-          color: var(--text-primary);
-          border-color: rgba(99, 102, 241, 0.42);
-          box-shadow: 0 6px 18px -6px rgba(99, 102, 241, 0.4);
-        }
-        [data-theme="light"] .main-tab.active {
-          background: linear-gradient(135deg, #6366f1 0%, #4f46e5 100%);
-          color: #ffffff;
-          border-color: transparent;
-        }
-        .main-tab.active svg { opacity: 1; color: #818cf8; }
-        [data-theme="light"] .main-tab.active svg { color: #ffffff; }
-        .tab-badge {
-          font-family: var(--font-mono); font-size: 0.7rem; font-weight: 600;
-          padding: 0.08rem 0.44rem; border-radius: 999px;
-          background: var(--bg-pill-hover); color: var(--text-secondary);
-          border: 1px solid var(--border-subtle);
-        }
-        .main-tab.active .tab-badge {
-          background: rgba(99, 102, 241, 0.26); color: #c7d2fe; border-color: rgba(99, 102, 241, 0.4);
-        }
-        [data-theme="light"] .main-tab.active .tab-badge {
-          background: rgba(255, 255, 255, 0.22); color: #ffffff; border-color: transparent;
+        /* Persistent Left Sidebar */
+        .sidebar {
+          width: 248px;
+          flex-shrink: 0;
+          background: var(--rail);
+          border-right: 1px solid var(--border);
+          display: flex;
+          flex-direction: column;
+          justify-content: space-between;
+          position: sticky;
+          top: 0;
+          height: 100vh;
+          padding: 1rem 0.85rem;
+          gap: 1.25rem;
         }
 
-        /* Search & Sub-Category Controls */
-        .controls-bar {
-          display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-bottom: 1.35rem;
+        .sidebar-top { display: flex; flex-direction: column; gap: 1.15rem; min-height: 0; }
+
+        .brand {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 0.5rem;
+          padding: 0.2rem 0.35rem;
         }
-        .search-box { position: relative; flex: 1 1 300px; max-width: 430px; }
-        .search-box svg {
-          position: absolute; left: 0.9rem; top: 50%; transform: translateY(-50%);
-          width: 16px; height: 16px; color: var(--text-muted); pointer-events: none;
+        .brand-left { display: flex; align-items: center; gap: 0.65rem; min-width: 0; }
+        .brand-mark {
+          width: 28px;
+          height: 28px;
+          border-radius: 7px;
+          background: var(--btn-primary-bg);
+          color: var(--btn-primary-fg);
+          font-weight: 800;
+          font-size: 0.9rem;
+          display: grid;
+          place-items: center;
+          flex-shrink: 0;
+          letter-spacing: -0.04em;
+        }
+        .brand-title { font-weight: 700; font-size: 0.95rem; letter-spacing: -0.02em; }
+        .brand-ver {
+          font-family: var(--font-mono);
+          font-size: 0.68rem;
+          color: var(--text-muted);
+          background: var(--surface-subtle);
+          border: 1px solid var(--border);
+          padding: 0.1rem 0.4rem;
+          border-radius: 5px;
+        }
+
+        .nav-group-label {
+          font-size: 0.68rem;
+          font-weight: 600;
+          text-transform: uppercase;
+          letter-spacing: 0.08em;
+          color: var(--text-muted);
+          padding: 0 0.55rem;
+          margin-bottom: 0.35rem;
+        }
+
+        .nav-list {
+          display: flex;
+          flex-direction: column;
+          gap: 2px;
+        }
+
+        .nav-item {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 0.5rem;
+          width: 100%;
+          padding: 0.48rem 0.6rem;
+          border-radius: 7px;
+          border: 1px solid transparent;
+          background: transparent;
+          color: var(--text-secondary);
+          font-size: 0.82rem;
+          font-weight: 500;
+          cursor: pointer;
+          text-align: left;
+          transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+        }
+        .nav-item:hover {
+          background: var(--surface-subtle);
+          color: var(--text);
+        }
+        .nav-item.active {
+          background: var(--surface);
+          color: var(--text);
+          border-color: var(--border);
+        }
+        .nav-item-left {
+          display: flex;
+          align-items: center;
+          gap: 0.55rem;
+          min-width: 0;
+        }
+        .nav-item svg { width: 15px; height: 15px; flex-shrink: 0; opacity: 0.85; }
+        .nav-item.active svg { opacity: 1; }
+        .nav-item-right { display: flex; align-items: center; gap: 0.35rem; flex-shrink: 0; }
+        .nav-count {
+          font-family: var(--font-mono);
+          font-size: 0.7rem;
+          color: var(--text-muted);
+          padding: 0.05rem 0.38rem;
+          border-radius: 5px;
+          background: var(--surface-subtle);
+        }
+        .nav-item.active .nav-count { color: var(--text-secondary); }
+        .nav-kbd {
+          font-family: var(--font-mono);
+          font-size: 0.64rem;
+          color: var(--text-muted);
+          opacity: 0.65;
+        }
+
+        /* Sidebar Footer Telemetry */
+        .sidebar-footer {
+          border-top: 1px solid var(--border);
+          padding-top: 0.85rem;
+          display: flex;
+          flex-direction: column;
+          gap: 0.45rem;
+          font-size: 0.74rem;
+        }
+        .rail-row {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 0.5rem;
+          padding: 0.22rem 0.35rem;
+          border-radius: 6px;
+          color: var(--text-secondary);
+        }
+        .rail-row.clickable { cursor: pointer; transition: background 0.12s ease; }
+        .rail-row.clickable:hover { background: var(--surface-subtle); color: var(--text); }
+        .rail-key { color: var(--text-muted); white-space: nowrap; }
+        .rail-val {
+          font-family: var(--font-mono);
+          font-size: 0.72rem;
+          color: var(--text);
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+        .rail-val.ok { color: var(--emerald); }
+
+        .live-dot {
+          width: 7px;
+          height: 7px;
+          border-radius: 50%;
+          background: var(--emerald);
+          display: inline-block;
+          animation: pulseLive 2.2s ease-in-out infinite;
+          flex-shrink: 0;
+        }
+
+        /* Main Area */
+        .main-col {
+          flex: 1;
+          min-width: 0;
+          display: flex;
+          flex-direction: column;
+        }
+
+        /* Sticky Command Bar */
+        .command-bar {
+          position: sticky;
+          top: 0;
+          z-index: 20;
+          background: var(--bg);
+          border-bottom: 1px solid var(--border);
+          padding: 0.7rem 1.5rem;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 0.85rem;
+          flex-wrap: wrap;
+        }
+
+        .search-wrap {
+          position: relative;
+          flex: 1;
+          min-width: 220px;
+          max-width: 520px;
+          display: flex;
+          align-items: center;
+        }
+        .search-wrap svg {
+          position: absolute;
+          left: 0.7rem;
+          width: 14px;
+          height: 14px;
+          color: var(--text-muted);
+          pointer-events: none;
         }
         .search-input {
-          width: 100%; height: 40px; padding: 0 3.2rem 0 2.5rem; border-radius: 12px; border: 1px solid var(--border-subtle);
-          background: var(--bg-card); backdrop-filter: blur(12px); color: var(--text-primary); font-size: 0.86rem;
-          font-family: var(--font-sans); outline: none; transition: border-color 0.18s ease, box-shadow 0.18s ease;
+          width: 100%;
+          height: 34px;
+          padding: 0 3.2rem 0 2.15rem;
+          border-radius: 8px;
+          border: 1px solid var(--border);
+          background: var(--surface);
+          color: var(--text);
+          font-size: 0.81rem;
+          font-family: var(--font-sans);
+          outline: none;
+          transition: border-color 0.14s ease, background 0.14s ease;
         }
         .search-input::placeholder { color: var(--text-muted); }
-        .search-input:focus { border-color: var(--accent-primary); box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.18); }
-        .kbd-hint {
-          position: absolute; right: 0.65rem; top: 50%; transform: translateY(-50%); font-family: var(--font-mono);
-          font-size: 0.68rem; color: var(--text-muted); background: var(--bg-pill); border: 1px solid var(--border-subtle);
-          border-radius: 6px; padding: 0.1rem 0.42rem; pointer-events: none;
+        .search-input:focus { border-color: var(--border-strong); background: var(--surface-hover); }
+        .kbd-badge {
+          position: absolute;
+          right: 0.55rem;
+          font-family: var(--font-mono);
+          font-size: 0.67rem;
+          color: var(--text-muted);
+          background: var(--surface-subtle);
+          border: 1px solid var(--border);
+          padding: 0.08rem 0.38rem;
+          border-radius: 4px;
+          pointer-events: none;
         }
-        .filter-pills { display: flex; align-items: center; gap: 0.42rem; flex-wrap: wrap; }
+
+        .cmd-actions {
+          display: flex;
+          align-items: center;
+          gap: 0.5rem;
+          flex-wrap: wrap;
+        }
+
+        .status-chip {
+          display: inline-flex;
+          align-items: center;
+          gap: 0.4rem;
+          height: 32px;
+          padding: 0 0.65rem;
+          border-radius: 7px;
+          border: 1px solid var(--border);
+          background: var(--surface);
+          font-size: 0.74rem;
+          color: var(--text-secondary);
+        }
+        .status-chip.perimeter {
+          border-color: var(--emerald-border);
+          background: var(--emerald-bg);
+          color: var(--emerald);
+        }
+
+        .tool-btn {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          gap: 0.4rem;
+          height: 32px;
+          padding: 0 0.65rem;
+          border-radius: 7px;
+          border: 1px solid var(--border);
+          background: var(--surface);
+          color: var(--text-secondary);
+          font-size: 0.76rem;
+          font-weight: 500;
+          cursor: pointer;
+          transition: all 0.12s ease;
+        }
+        .tool-btn:hover { background: var(--surface-hover); color: var(--text); border-color: var(--border-strong); }
+        .tool-btn svg { width: 14px; height: 14px; }
+        .tool-btn.spinning svg { animation: spin 0.75s linear infinite; }
+
+        /* Content Container */
+        .content {
+          padding: 1.25rem 1.5rem 2.75rem;
+          max-width: 1320px;
+          width: 100%;
+          display: flex;
+          flex-direction: column;
+          gap: 1.15rem;
+        }
+
+        /* Compact KPI Strip */
+        .kpi-strip {
+          display: grid;
+          grid-template-columns: repeat(4, minmax(0, 1fr));
+          gap: 0.7rem;
+        }
+        .kpi-card {
+          background: var(--surface);
+          border: 1px solid var(--border);
+          border-radius: 10px;
+          padding: 0.8rem 0.95rem;
+          display: flex;
+          flex-direction: column;
+          gap: 0.25rem;
+          cursor: pointer;
+          transition: border-color 0.14s ease, background 0.14s ease;
+          text-align: left;
+        }
+        .kpi-card:hover { border-color: var(--border-strong); background: var(--surface-hover); }
+        .kpi-label {
+          font-size: 0.7rem;
+          font-weight: 600;
+          text-transform: uppercase;
+          letter-spacing: 0.06em;
+          color: var(--text-muted);
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+        }
+        .kpi-val {
+          font-family: var(--font-mono);
+          font-size: 1.22rem;
+          font-weight: 700;
+          letter-spacing: -0.03em;
+          color: var(--text);
+        }
+        .kpi-sub {
+          font-size: 0.73rem;
+          color: var(--text-secondary);
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+
+        /* View Header + Filter Bar */
+        .view-bar {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 0.75rem;
+          flex-wrap: wrap;
+        }
+        .view-title-wrap { display: flex; align-items: baseline; gap: 0.6rem; flex-wrap: wrap; }
+        .view-title { font-size: 0.96rem; font-weight: 600; letter-spacing: -0.01em; }
+        .view-subtitle { font-size: 0.76rem; color: var(--text-muted); font-family: var(--font-mono); }
+
+        .filter-row {
+          display: flex;
+          align-items: center;
+          gap: 0.35rem;
+          flex-wrap: wrap;
+        }
         .filter-pill {
-          height: 34px; padding: 0 0.8rem; border-radius: 999px; border: 1px solid var(--border-subtle); background: var(--bg-card);
-          color: var(--text-secondary); font-size: 0.78rem; font-weight: 500; cursor: pointer; display: inline-flex; align-items: center; gap: 0.38rem; transition: all 0.16s ease;
+          display: inline-flex;
+          align-items: center;
+          gap: 0.35rem;
+          height: 28px;
+          padding: 0 0.65rem;
+          border-radius: 6px;
+          border: 1px solid var(--border);
+          background: transparent;
+          color: var(--text-secondary);
+          font-size: 0.74rem;
+          font-weight: 500;
+          cursor: pointer;
+          transition: all 0.12s ease;
         }
-        .filter-pill:hover { color: var(--text-primary); border-color: var(--border-strong); }
+        .filter-pill:hover { background: var(--surface); color: var(--text); }
         .filter-pill.active {
-          background: linear-gradient(135deg, #6366f1 0%, #4f46e5 100%); color: #fff; border-color: transparent;
-          box-shadow: 0 4px 14px -3px rgba(99, 102, 241, 0.55);
+          background: var(--surface-subtle);
+          color: var(--text);
+          border-color: var(--border-strong);
         }
-        .pill-count { font-family: var(--font-mono); font-size: 0.67rem; padding: 0.04rem 0.36rem; border-radius: 999px; background: rgba(255, 255, 255, 0.13); }
-        [data-theme="light"] .filter-pill:not(.active) .pill-count { background: rgba(15, 23, 42, 0.08); }
+        .pill-count { font-family: var(--font-mono); font-size: 0.68rem; color: var(--text-muted); }
 
-        .tab-panel { animation: fadeSlideIn 0.2s ease-out; }
+        /* Viewport */
+        .viewport { animation: fadeIn 0.16s ease-out; display: flex; flex-direction: column; gap: 1.1rem; }
 
-        .section-header { display: flex; align-items: center; justify-content: space-between; margin: 1.4rem 0 0.95rem; gap: 1rem; }
-        .section-header:first-child { margin-top: 0.1rem; }
-        .section-title { font-size: 0.85rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.07em; color: var(--text-secondary); display: flex; align-items: center; gap: 0.55rem; }
-        .section-line { flex: 1; height: 1px; background: var(--border-subtle); }
-        .section-summary { font-family: var(--font-mono); font-size: 0.74rem; color: var(--text-muted); }
-
-        /* Service Cards */
-        .cards-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(345px, 1fr)); gap: 1.05rem; }
-        @media (max-width: 420px) { .cards-grid { grid-template-columns: 1fr; } }
-
-        .service-card {
-          position: relative; background: var(--bg-card); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
-          border: 1px solid var(--border-subtle); border-radius: 18px; padding: 1.22rem; display: flex; flex-direction: column;
-          justify-content: space-between; gap: 0.95rem; box-shadow: var(--shadow-card);
-          transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1), border-color 0.2s ease, background 0.2s ease; overflow: hidden;
+        /* Section Divider */
+        .section-divider {
+          display: flex;
+          align-items: center;
+          gap: 0.75rem;
+          font-size: 0.72rem;
+          font-weight: 600;
+          text-transform: uppercase;
+          letter-spacing: 0.07em;
+          color: var(--text-muted);
         }
-        .service-card::before {
-          content: ""; position: absolute; inset: 0;
-          background: radial-gradient(420px circle at var(--mouse-x, 50%) var(--mouse-y, 0%), color-mix(in srgb, var(--card-accent, #6366f1) 14%, transparent), transparent 65%);
-          opacity: 0; transition: opacity 0.25s ease; pointer-events: none;
+        .section-divider::after {
+          content: "";
+          flex: 1;
+          height: 1px;
+          background: var(--border);
         }
-        .service-card::after {
-          content: ""; position: absolute; top: 0; left: 1.25rem; right: 1.25rem; height: 2px;
-          background: linear-gradient(90deg, transparent, var(--card-accent, #6366f1), transparent); opacity: 0.65; border-radius: 2px;
-        }
-        .service-card:hover { transform: translateY(-3px); background: var(--bg-card-hover); border-color: color-mix(in srgb, var(--card-accent, #6366f1) 45%, var(--border-subtle)); }
-        .service-card:hover::before { opacity: 1; }
 
-        .card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.8rem; }
-        .card-identity { display: flex; align-items: center; gap: 0.82rem; min-width: 0; }
+        /* Service Cards Grid */
+        .cards-grid {
+          display: grid;
+          grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+          gap: 0.7rem;
+        }
+
+        .svc-card {
+          background: var(--surface);
+          border: 1px solid var(--border);
+          border-radius: 10px;
+          padding: 0.95rem 1rem;
+          display: flex;
+          flex-direction: column;
+          justify-content: space-between;
+          gap: 0.8rem;
+          transition: border-color 0.14s ease, background 0.14s ease;
+        }
+        .svc-card:hover { border-color: var(--border-strong); background: var(--surface-hover); }
+
+        .svc-head {
+          display: flex;
+          align-items: flex-start;
+          justify-content: space-between;
+          gap: 0.6rem;
+        }
+        .svc-ident { display: flex; align-items: center; gap: 0.65rem; min-width: 0; }
         .svc-icon {
-          width: 45px; height: 45px; border-radius: 13px; display: grid; place-items: center; flex-shrink: 0;
-          background: color-mix(in srgb, var(--card-accent, #6366f1) 15%, transparent);
-          border: 1px solid color-mix(in srgb, var(--card-accent, #6366f1) 34%, transparent);
-          color: var(--card-accent, #6366f1); box-shadow: 0 6px 18px -6px color-mix(in srgb, var(--card-accent, #6366f1) 45%, transparent);
+          width: 34px;
+          height: 34px;
+          border-radius: 8px;
+          border: 1px solid var(--border);
+          background: var(--surface-subtle);
+          display: grid;
+          place-items: center;
+          color: var(--card-accent, var(--text));
+          flex-shrink: 0;
         }
-        .svc-icon svg { width: 23px; height: 23px; }
+        .svc-icon svg { width: 17px; height: 17px; }
         .svc-titles { min-width: 0; }
-        .svc-name { font-size: 1.03rem; font-weight: 700; letter-spacing: -0.015em; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .svc-subtitle { font-size: 0.76rem; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .svc-name {
+          font-size: 0.88rem;
+          font-weight: 600;
+          color: var(--text);
+          display: flex;
+          align-items: center;
+          gap: 0.4rem;
+        }
+        .accent-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--card-accent, var(--indigo)); flex-shrink: 0; }
+        .svc-sub { font-size: 0.74rem; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-        .card-badges { display: flex; align-items: center; gap: 0.38rem; flex-shrink: 0; }
+        .svc-head-right { display: flex; align-items: center; gap: 0.35rem; flex-shrink: 0; }
+
+        .badge {
+          display: inline-flex;
+          align-items: center;
+          gap: 0.3rem;
+          font-family: var(--font-mono);
+          font-size: 0.68rem;
+          font-weight: 500;
+          padding: 0.16rem 0.48rem;
+          border-radius: 5px;
+          border: 1px solid var(--border);
+          background: var(--surface-subtle);
+          color: var(--text-secondary);
+          white-space: nowrap;
+        }
+        .badge.online { color: var(--emerald); background: var(--emerald-bg); border-color: var(--emerald-border); }
+        .badge.degraded { color: var(--rose); background: var(--rose-bg); border-color: var(--rose-border); }
+        .badge.standby { color: var(--text-muted); }
+        .badge.pve { color: var(--orange); background: var(--orange-bg); border-color: var(--orange-border); }
+        .badge.cp { color: var(--indigo); background: var(--indigo-bg); border-color: var(--indigo-border); }
+        .badge-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+
         .pin-btn {
-          width: 28px; height: 28px; border-radius: 8px; border: 1px solid transparent; background: transparent;
-          color: var(--text-muted); cursor: pointer; display: grid; place-items: center; transition: all 0.15s ease;
+          width: 26px;
+          height: 26px;
+          border-radius: 6px;
+          border: 1px solid transparent;
+          background: transparent;
+          color: var(--text-muted);
+          display: grid;
+          place-items: center;
+          cursor: pointer;
+          transition: all 0.12s ease;
         }
-        .pin-btn:hover { background: var(--bg-pill-hover); color: var(--accent-amber); }
-        .pin-btn.pinned { color: var(--accent-amber); background: rgba(245, 158, 11, 0.12); border-color: rgba(245, 158, 11, 0.28); }
-        .pin-btn svg { width: 14px; height: 14px; }
+        .pin-btn:hover { background: var(--surface-subtle); color: var(--text); border-color: var(--border); }
+        .pin-btn.pinned { color: var(--amber); }
+        .pin-btn svg { width: 13px; height: 13px; }
 
-        .status-badge {
-          display: inline-flex; align-items: center; gap: 0.36rem; padding: 0.22rem 0.55rem; border-radius: 999px;
-          font-size: 0.7rem; font-weight: 600; font-family: var(--font-mono); border: 1px solid transparent;
+        .svc-desc { font-size: 0.78rem; color: var(--text-secondary); line-height: 1.45; }
+
+        .meta-row {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 0.35rem;
         }
-        .status-online { background: rgba(16, 185, 129, 0.12); color: #34d399; border-color: rgba(16, 185, 129, 0.28); }
-        [data-theme="light"] .status-online { color: #047857; }
-        .status-standby { background: rgba(148, 163, 184, 0.12); color: var(--text-secondary); border-color: rgba(148, 163, 184, 0.24); }
-        .status-degraded { background: rgba(244, 63, 94, 0.12); color: #fb7185; border-color: rgba(244, 63, 94, 0.28); }
-        .status-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-
-        .svc-desc { font-size: 0.82rem; color: var(--text-secondary); line-height: 1.5; }
-
-        .meta-row { display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; }
-        .meta-chip {
-          font-family: var(--font-mono); font-size: 0.69rem; padding: 0.18rem 0.5rem; border-radius: 7px;
-          background: var(--bg-pill); border: 1px solid var(--border-subtle); color: var(--text-secondary);
-          display: inline-flex; align-items: center; gap: 0.3rem;
+        .chip {
+          display: inline-flex;
+          align-items: center;
+          gap: 0.3rem;
+          font-family: var(--font-mono);
+          font-size: 0.69rem;
+          color: var(--text-secondary);
+          background: var(--surface-subtle);
+          border: 1px solid var(--border);
+          padding: 0.14rem 0.45rem;
+          border-radius: 5px;
+          max-width: 100%;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
         }
-        .meta-chip.wan-chip { background: rgba(132, 204, 22, 0.12); border-color: rgba(132, 204, 22, 0.32); color: #a3e635; }
-        [data-theme="light"] .meta-chip.wan-chip { color: #3f6212; }
-        .meta-chip.storage-chip { background: rgba(6, 182, 212, 0.09); border-color: rgba(6, 182, 212, 0.26); color: #38bdf8; }
-        [data-theme="light"] .meta-chip.storage-chip { color: #0369a1; }
-        .meta-chip.copyable { cursor: pointer; transition: all 0.15s ease; }
-        .meta-chip.copyable:hover { border-color: var(--accent-cyan); color: var(--text-primary); background: var(--bg-pill-hover); }
+        .chip.copyable { cursor: pointer; }
+        .chip.copyable:hover { border-color: var(--border-strong); color: var(--text); }
+        .chip.wan { color: var(--emerald); border-color: var(--emerald-border); background: var(--emerald-bg); }
 
-        .card-actions { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; padding-top: 0.15rem; }
+        .card-actions {
+          display: flex;
+          align-items: center;
+          gap: 0.4rem;
+          flex-wrap: wrap;
+          padding-top: 0.65rem;
+          border-top: 1px solid var(--border);
+        }
+
+        .btn-primary, .btn-secondary {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          gap: 0.35rem;
+          height: 30px;
+          padding: 0 0.7rem;
+          border-radius: 6px;
+          font-size: 0.75rem;
+          font-weight: 500;
+          text-decoration: none;
+          cursor: pointer;
+          transition: all 0.12s ease;
+          border: 1px solid transparent;
+          white-space: nowrap;
+        }
         .btn-primary {
-          flex: 1 1 auto; display: inline-flex; align-items: center; justify-content: center; gap: 0.45rem; height: 37px; padding: 0 0.95rem;
-          border-radius: 11px; font-size: 0.81rem; font-weight: 600; text-decoration: none; cursor: pointer;
-          border: 1px solid color-mix(in srgb, var(--card-accent, #6366f1) 45%, transparent);
-          background: color-mix(in srgb, var(--card-accent, #6366f1) 18%, transparent); color: var(--text-primary); transition: all 0.18s ease;
+          background: var(--btn-primary-bg);
+          color: var(--btn-primary-fg);
         }
-        .btn-primary:hover { background: var(--card-accent, #6366f1); color: #ffffff; box-shadow: 0 6px 18px -4px color-mix(in srgb, var(--card-accent, #6366f1) 60%, transparent); }
-        .btn-primary svg, .btn-secondary svg { width: 14px; height: 14px; flex-shrink: 0; }
+        .btn-primary:hover { background: var(--btn-primary-hover); }
         .btn-secondary {
-          display: inline-flex; align-items: center; justify-content: center; gap: 0.35rem; height: 37px; padding: 0 0.72rem;
-          border-radius: 11px; font-size: 0.74rem; font-weight: 500; text-decoration: none; cursor: pointer;
-          border: 1px solid var(--border-subtle); background: var(--bg-pill); color: var(--text-secondary); transition: all 0.16s ease;
+          background: var(--surface-subtle);
+          color: var(--text-secondary);
+          border-color: var(--border);
         }
-        .btn-secondary:hover { background: var(--bg-pill-hover); color: var(--text-primary); border-color: var(--border-strong); }
+        .btn-secondary:hover { color: var(--text); border-color: var(--border-strong); }
+        .btn-primary svg, .btn-secondary svg { width: 13px; height: 13px; }
 
-        /* Progress Bars */
-        .progress-track { width: 100%; height: 7px; border-radius: 999px; background: var(--bg-track); overflow: hidden; }
-        .progress-fill { height: 100%; border-radius: 999px; transition: width 0.35s ease; }
-
-        /* Storage View */
-        .nas-banner {
-          background: linear-gradient(135deg, rgba(6, 182, 212, 0.11) 0%, rgba(99, 102, 241, 0.08) 100%), var(--bg-card);
-          border: 1px solid var(--border-subtle); border-radius: 16px; padding: 1.1rem 1.3rem;
-          margin-bottom: 1rem; display: flex; flex-direction: column; gap: 0.65rem; box-shadow: var(--shadow-card);
+        /* Summary Banner (NAS / Proxmox Cluster) */
+        .summary-banner {
+          background: var(--surface);
+          border: 1px solid var(--border);
+          border-radius: 10px;
+          padding: 0.95rem 1.05rem;
+          display: flex;
+          flex-direction: column;
+          gap: 0.7rem;
         }
-        .nas-banner-top { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.75rem; }
-        .nas-title { font-weight: 700; font-size: 0.94rem; display: flex; align-items: center; gap: 0.55rem; flex-wrap: wrap; }
-        .nas-stats { font-family: var(--font-mono); font-size: 0.78rem; color: var(--text-secondary); display: flex; gap: 1.2rem; flex-wrap: wrap; }
-
-        .storage-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 0.95rem; }
-        .storage-card {
-          background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: 16px;
-          padding: 1.05rem 1.15rem; display: flex; flex-direction: column; gap: 0.75rem; box-shadow: var(--shadow-card);
-          transition: transform 0.18s ease, border-color 0.18s ease;
+        .banner-top {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 0.75rem;
+          flex-wrap: wrap;
         }
-        .storage-card:hover { transform: translateY(-2px); border-color: var(--border-strong); }
-        .storage-top { display: flex; align-items: center; justify-content: space-between; gap: 0.65rem; }
-        .storage-app { display: flex; align-items: center; gap: 0.65rem; min-width: 0; }
-        .storage-icon {
-          width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; flex-shrink: 0;
-          background: color-mix(in srgb, var(--vol-accent, #6366f1) 16%, transparent);
-          border: 1px solid color-mix(in srgb, var(--vol-accent, #6366f1) 35%, transparent);
-          color: var(--vol-accent, #6366f1);
+        .banner-title {
+          display: flex;
+          align-items: center;
+          gap: 0.55rem;
+          flex-wrap: wrap;
+          font-size: 0.88rem;
+          font-weight: 600;
         }
-        .storage-icon svg { width: 18px; height: 18px; }
-        .storage-app-name { font-size: 0.94rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .storage-pvc-name { font-family: var(--font-mono); font-size: 0.7rem; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .storage-numbers { display: flex; align-items: baseline; justify-content: space-between; font-family: var(--font-mono); font-size: 0.76rem; }
-        .storage-used-val { font-weight: 700; color: var(--text-primary); font-size: 0.86rem; }
+        .banner-metrics {
+          display: flex;
+          align-items: center;
+          gap: 1.15rem;
+          flex-wrap: wrap;
+          font-size: 0.75rem;
+          color: var(--text-secondary);
+          font-family: var(--font-mono);
+        }
+        .banner-metrics strong { color: var(--text); font-weight: 600; }
 
-        /* Nodes Telemetry View */
-        .nodes-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(315px, 1fr)); gap: 0.95rem; }
+        /* Progress Track */
+        .progress-track {
+          width: 100%;
+          height: 5px;
+          border-radius: 999px;
+          background: var(--track);
+          overflow: hidden;
+        }
+        .progress-fill {
+          height: 100%;
+          border-radius: 999px;
+          transition: width 0.25s ease;
+        }
+
+        /* Nodes / Proxmox / Storage Grids */
+        .nodes-grid {
+          display: grid;
+          grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+          gap: 0.7rem;
+        }
+        .storage-grid {
+          display: grid;
+          grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+          gap: 0.7rem;
+        }
+
         .node-card {
-          background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: 16px;
-          padding: 1.08rem 1.18rem; display: flex; flex-direction: column; gap: 0.82rem; box-shadow: var(--shadow-card);
-          transition: transform 0.18s ease, border-color 0.18s ease;
+          background: var(--surface);
+          border: 1px solid var(--border);
+          border-radius: 10px;
+          padding: 0.95rem 1rem;
+          display: flex;
+          flex-direction: column;
+          gap: 0.72rem;
+          transition: border-color 0.14s ease;
         }
-        .node-card:hover { transform: translateY(-2px); border-color: var(--border-strong); }
-        .node-top { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
-        .node-name { font-weight: 700; font-size: 0.96rem; display: inline-flex; align-items: center; gap: 0.48rem; }
-        .node-role {
-          font-family: var(--font-mono); font-size: 0.66rem; padding: 0.12rem 0.46rem; border-radius: 6px;
-          background: var(--bg-pill); border: 1px solid var(--border-subtle); color: var(--text-secondary); text-transform: uppercase;
-        }
-        .node-role.cp { color: #818cf8; border-color: rgba(99, 102, 241, 0.3); background: rgba(99, 102, 241, 0.11); }
-        .node-submeta {
-          display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.4rem;
-          font-family: var(--font-mono); font-size: 0.71rem; color: var(--text-muted);
-        }
-        .node-metrics { display: flex; flex-direction: column; gap: 0.58rem; }
-        .metric-row { display: flex; flex-direction: column; gap: 0.25rem; }
-        .metric-header { display: flex; align-items: center; justify-content: space-between; font-family: var(--font-mono); font-size: 0.72rem; }
-        .metric-label { color: var(--text-secondary); font-weight: 600; }
-        .metric-val { color: var(--text-primary); }
+        .node-card:hover { border-color: var(--border-strong); }
 
-        .empty-state { text-align: center; padding: 3rem 1.5rem; background: var(--bg-card); border: 1px dashed var(--border-strong); border-radius: 18px; color: var(--text-secondary); }
-        .toast {
-          position: fixed; bottom: 1.5rem; right: 1.5rem; z-index: 100; background: #0f172a; color: #f8fafc;
-          border: 1px solid rgba(16, 185, 129, 0.45); border-radius: 12px; padding: 0.7rem 1rem; font-size: 0.82rem; font-weight: 500;
-          display: flex; align-items: center; gap: 0.5rem; box-shadow: 0 16px 32px -8px rgba(0, 0, 0, 0.65);
-          transform: translateY(20px); opacity: 0; pointer-events: none; transition: all 0.22s ease;
+        .node-top {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 0.5rem;
         }
-        .toast.visible { transform: translateY(0); opacity: 1; }
+        .node-name {
+          display: flex;
+          align-items: center;
+          gap: 0.45rem;
+          font-family: var(--font-mono);
+          font-size: 0.86rem;
+          font-weight: 600;
+        }
+        .node-submeta {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 0.5rem;
+          font-size: 0.73rem;
+          color: var(--text-muted);
+          font-family: var(--font-mono);
+          flex-wrap: wrap;
+        }
+
+        .metrics-stack { display: flex; flex-direction: column; gap: 0.5rem; }
+        .metric-row { display: flex; flex-direction: column; gap: 0.24rem; }
+        .metric-head {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          font-size: 0.72rem;
+          gap: 0.5rem;
+        }
+        .metric-label { color: var(--text-muted); }
+        .metric-val { font-family: var(--font-mono); color: var(--text-secondary); }
+
+        /* Linear Data Table (Proxmox Overview) */
+        .table-wrap {
+          background: var(--surface);
+          border: 1px solid var(--border);
+          border-radius: 10px;
+          overflow-x: auto;
+        }
+        .data-table {
+          width: 100%;
+          border-collapse: collapse;
+          font-size: 0.77rem;
+          text-align: left;
+        }
+        .data-table th {
+          font-size: 0.69rem;
+          font-weight: 600;
+          text-transform: uppercase;
+          letter-spacing: 0.06em;
+          color: var(--text-muted);
+          padding: 0.65rem 0.9rem;
+          border-bottom: 1px solid var(--border);
+          background: var(--rail);
+          white-space: nowrap;
+        }
+        .data-table td {
+          padding: 0.65rem 0.9rem;
+          border-bottom: 1px solid var(--border);
+          color: var(--text-secondary);
+          white-space: nowrap;
+        }
+        .data-table tr:last-child td { border-bottom: none; }
+        .data-table tbody tr:hover td { background: var(--surface-hover); }
+
+        .empty-state {
+          background: var(--surface);
+          border: 1px dashed var(--border-strong);
+          border-radius: 10px;
+          padding: 2.5rem 1.25rem;
+          text-align: center;
+          color: var(--text-muted);
+        }
+
         .footer {
-          margin-top: 2.75rem; padding-top: 1.25rem; border-top: 1px solid var(--border-subtle);
-          display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.75rem; font-size: 0.76rem; color: var(--text-muted);
+          margin-top: auto;
+          padding: 0.85rem 1.5rem;
+          border-top: 1px solid var(--border);
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 0.75rem;
+          flex-wrap: wrap;
+          font-size: 0.73rem;
+          color: var(--text-muted);
+        }
+
+        /* Toast */
+        .toast {
+          position: fixed;
+          bottom: 1.25rem;
+          right: 1.25rem;
+          z-index: 50;
+          display: inline-flex;
+          align-items: center;
+          gap: 0.5rem;
+          padding: 0.55rem 0.9rem;
+          border-radius: 8px;
+          background: var(--surface);
+          border: 1px solid var(--border-strong);
+          color: var(--text);
+          font-size: 0.78rem;
+          box-shadow: 0 12px 30px -10px rgba(0, 0, 0, 0.55);
+          opacity: 0;
+          transform: translateY(8px);
+          pointer-events: none;
+          transition: opacity 0.16s ease, transform 0.16s ease;
+        }
+        .toast.visible { opacity: 1; transform: translateY(0); }
+
+        /* Responsive */
+        @media (max-width: 1080px) {
+          .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        }
+        @media (max-width: 860px) {
+          .app-shell { flex-direction: column; }
+          .sidebar {
+            width: 100%;
+            height: auto;
+            position: static;
+            border-right: none;
+            border-bottom: 1px solid var(--border);
+            padding: 0.75rem 1rem;
+            gap: 0.75rem;
+          }
+          .sidebar-top { gap: 0.65rem; }
+          .nav-group-label, .sidebar-footer, .nav-kbd { display: none; }
+          .nav-list {
+            flex-direction: row;
+            overflow-x: auto;
+            padding-bottom: 2px;
+          }
+          .nav-item { width: auto; white-space: nowrap; }
+          .command-bar { padding: 0.65rem 1rem; }
+          .content { padding: 1rem 1rem 2rem; }
+          .footer { padding: 0.75rem 1rem; }
+        }
+        @media (max-width: 560px) {
+          .kpi-strip { grid-template-columns: 1fr; }
+          .cards-grid, .nodes-grid, .storage-grid { grid-template-columns: 1fr; }
         }
       </style>
     </head>
     <body>
-      <div class="ambient-bg">
-        <div class="ambient-orb orb-1"></div>
-        <div class="ambient-orb orb-2"></div>
-        <div class="ambient-orb orb-3"></div>
-      </div>
-      <div class="grid-overlay"></div>
-
-      <div class="container">
-        <header class="topbar">
-          <div class="brand">
-            <div class="brand-logo" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-                <polygon points="12 2 21 7 21 17 12 22 3 17 3 7 12 2"></polygon>
-                <circle cx="12" cy="12" r="3"></circle>
-              </svg>
+      <div class="app-shell">
+        <!-- Persistent Obsidian Sidebar Rail -->
+        <aside class="sidebar">
+          <div class="sidebar-top">
+            <div class="brand">
+              <div class="brand-left">
+                <div class="brand-mark">N</div>
+                <span class="brand-title">Nexus</span>
+              </div>
+              <span class="brand-ver" id="k8sVersionChip">k3s</span>
             </div>
-            <div class="brand-text">
-              <h1>
-                Nexus Control Plane
-                <span class="dns-chip">nexus.lan</span>
-                <span class="version-chip" id="k8sVersionChip">k3s</span>
-              </h1>
-              <div class="brand-sub">Live Kubernetes Services, Platform Endpoints, Storage &amp; Node Telemetry</div>
+
+            <div>
+              <div class="nav-group-label">Control Plane</div>
+              <nav class="nav-list" id="mainTabs" role="tablist" aria-label="Portal Views"></nav>
             </div>
           </div>
 
-          <div class="topbar-right">
-            <div class="wan-pill" id="wanBadge" style="display:none;" title="Auto-detected rotating public WAN IP (click to copy)">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="12" cy="12" r="10"></circle>
-                <line x1="2" y1="12" x2="22" y2="12"></line>
-                <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
-              </svg>
-              <span id="wanText" class="mono">WAN --</span>
+          <div class="sidebar-footer">
+            <div class="rail-row">
+              <span class="rail-key">Split DNS</span>
+              <span class="rail-val ok">.internal / .lan</span>
             </div>
-
-            <div class="perimeter-pill" id="perimeterBadge" title="Enforced by Kubernetes NetworkPolicy + Source IP Firewall">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
-                <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
-              </svg>
-              <span id="perimeterText">Verifying Private Network…</span>
+            <div class="rail-row clickable" id="wanBadge" style="display:none;" title="Click to copy rotating public WAN IP">
+              <span class="rail-key">WAN IP</span>
+              <span class="rail-val" id="wanText">--</span>
             </div>
+            <div class="rail-row">
+              <span class="rail-key">Time</span>
+              <span class="rail-val" id="clockDisplay">--:--:--</span>
+            </div>
+            <div class="rail-row">
+              <span class="rail-key">Portal</span>
+              <span class="rail-val">nexus.lan</span>
+            </div>
+          </div>
+        </aside>
 
-            <button class="icon-btn" id="refreshBtn" title="Refresh live Kubernetes cluster state &amp; WAN IP">
+        <!-- Main Column -->
+        <div class="main-col">
+          <!-- Top Command Bar -->
+          <header class="command-bar">
+            <div class="search-wrap">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <polyline points="23 4 23 10 17 10"></polyline>
-                <polyline points="1 20 1 14 7 14"></polyline>
-                <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+                <circle cx="11" cy="11" r="8"></circle>
+                <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
               </svg>
-              <span>Sync</span>
-            </button>
-
-            <button class="icon-btn" id="themeBtn" title="Toggle Dark / Light Theme">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="12" cy="12" r="5"></circle>
-                <line x1="12" y1="1" x2="12" y2="3"></line>
-                <line x1="12" y1="21" x2="12" y2="23"></line>
-                <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
-                <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
-                <line x1="1" y1="12" x2="3" y2="12"></line>
-                <line x1="21" y1="12" x2="23" y2="12"></line>
-                <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
-                <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
-              </svg>
-            </button>
-          </div>
-        </header>
-
-        <!-- Hero & Vital Stats (Click any card to switch to its tab) -->
-        <section class="hero-grid">
-          <div class="hero-welcome">
-            <div class="greeting-row">
-              <div class="greeting-title" id="greetingTitle">Homelab Hub</div>
-              <div class="clock-display" id="clockDisplay">--:--:--</div>
+              <input type="text" id="searchInput" class="search-input" placeholder="Jump to service, IP, DNS, node, or VM… (⌘K)" autocomplete="off" />
+              <span class="kbd-badge">⌘K</span>
             </div>
-            <div class="greeting-desc">
-              Accessible via <span class="mono">http://nexus.lan</span> &amp; <span class="mono">192.168.0.218</span> exclusively on Local LAN &amp; Tailscale.
+
+            <div class="cmd-actions">
+              <div class="status-chip perimeter" title="Strict LAN + Tailscale perimeter active">
+                <span class="live-dot"></span>
+                <span id="perimeterText" class="mono">Verifying…</span>
+              </div>
+
+              <button class="tool-btn" id="refreshBtn" title="Refresh live Kubernetes, Prometheus &amp; WAN IP state">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="23 4 23 10 17 10"></polyline>
+                  <polyline points="1 20 1 14 7 14"></polyline>
+                  <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+                </svg>
+                <span>Sync</span>
+              </button>
+
+              <button class="tool-btn" id="themeBtn" title="Toggle Dark / Light Theme">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="12" cy="12" r="4"></circle>
+                  <line x1="12" y1="2" x2="12" y2="4"></line>
+                  <line x1="12" y1="20" x2="12" y2="22"></line>
+                  <line x1="4.93" y1="4.93" x2="6.34" y2="6.34"></line>
+                  <line x1="17.66" y1="17.66" x2="19.07" y2="19.07"></line>
+                  <line x1="2" y1="12" x2="4" y2="12"></line>
+                  <line x1="20" y1="12" x2="22" y2="12"></line>
+                  <line x1="4.93" y1="19.07" x2="6.34" y2="17.66"></line>
+                  <line x1="17.66" y1="6.34" x2="19.07" y2="4.93"></line>
+                </svg>
+              </button>
             </div>
+          </header>
+
+          <!-- Main Content Area -->
+          <div class="content">
+            <!-- 4-Tile Linear KPI Strip -->
+            <section class="kpi-strip">
+              <button class="kpi-card" data-jump-tab="services">
+                <div class="kpi-label"><span>Services</span><span class="live-dot"></span></div>
+                <div class="kpi-val" id="statServices">--</div>
+                <div class="kpi-sub" id="statServicesSub">MetalLB &amp; AdGuard DNS</div>
+              </button>
+
+              <button class="kpi-card" data-jump-tab="proxmox">
+                <div class="kpi-label"><span>Proxmox Fleet</span></div>
+                <div class="kpi-val" id="statProxmox">--</div>
+                <div class="kpi-sub" id="statProxmoxSub">Physical Hypervisors</div>
+              </button>
+
+              <button class="kpi-card" data-jump-tab="nodes">
+                <div class="kpi-label"><span>K3s Compute</span></div>
+                <div class="kpi-val" id="statCompute">--</div>
+                <div class="kpi-sub" id="statComputeSub">Nodes &amp; Pods</div>
+              </button>
+
+              <button class="kpi-card" data-jump-tab="storage">
+                <div class="kpi-label"><span>App Storage</span></div>
+                <div class="kpi-val" id="statStorage">--</div>
+                <div class="kpi-sub" id="statStorageSub">NFS Persistent Volumes</div>
+              </button>
+            </section>
+
+            <!-- Active View Header & Filter Pills -->
+            <div class="view-bar">
+              <div class="view-title-wrap">
+                <h1 class="view-title" id="viewTitle">Cluster Services</h1>
+                <span class="view-subtitle" id="viewSubtitle"></span>
+              </div>
+              <div class="filter-row" id="filterPills"></div>
+            </div>
+
+            <!-- Active Tab Viewport -->
+            <main id="tabViewport" class="viewport"></main>
           </div>
 
-          <div class="stat-card clickable" data-jump-tab="services" title="View Cluster Services">
-            <div class="stat-label"><span>Cluster Services</span><span class="pulse-dot"></span></div>
-            <div class="stat-value" id="statServices">--</div>
-            <div class="stat-sub" id="statServicesSub">Scanning MetalLB &amp; Ingress…</div>
-          </div>
-
-          <div class="stat-card clickable" data-jump-tab="nodes" title="View K3s Node CPU, RAM &amp; Disk">
-            <div class="stat-label"><span>Cluster Compute</span></div>
-            <div class="stat-value" id="statCompute">--</div>
-            <div class="stat-sub" id="statComputeSub">CPU &amp; Memory across 7 nodes</div>
-          </div>
-
-          <div class="stat-card clickable" data-jump-tab="nodes" title="View K3s Cluster Nodes">
-            <div class="stat-label"><span>Nodes &amp; Pods</span></div>
-            <div class="stat-value" id="statNodes">--</div>
-            <div class="stat-sub" id="statNodesSub">Control Plane + Workers</div>
-          </div>
-
-          <div class="stat-card clickable" data-jump-tab="storage" title="View Application Storage &amp; Volumes">
-            <div class="stat-label"><span>App Storage</span></div>
-            <div class="stat-value" id="statStorage">--</div>
-            <div class="stat-sub" id="statStorageSub">Persistent Volumes (NFS)</div>
-          </div>
-        </section>
-
-        <!-- Primary Navigation Tabs -->
-        <nav class="main-tabs-shell" aria-label="Portal Views">
-          <div class="main-tabs" id="mainTabs" role="tablist"></div>
-        </nav>
-
-        <!-- Search & Contextual Sub-Filters -->
-        <section class="controls-bar">
-          <div class="search-box">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="11" cy="11" r="8"></circle>
-              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-            </svg>
-            <input type="text" id="searchInput" class="search-input" placeholder="Search active tab… (/ to focus, 1-5 to switch tabs)" autocomplete="off" />
-            <span class="kbd-hint">/</span>
-          </div>
-          <div class="filter-pills" id="filterPills"></div>
-        </section>
-
-        <!-- Active Tab Viewport -->
-        <main id="tabViewport" class="tab-panel"></main>
-
-        <footer class="footer">
-          <div>Private Homelab Portal (<span class="mono">nexus.lan</span>) · Restricted to <span class="mono">192.168.0.0/16</span> &amp; <span class="mono">100.64.0.0/10</span></div>
-          <div id="lastSyncedText">Auto-syncing every 15s</div>
-        </footer>
+          <footer class="footer">
+            <div><span class="mono">nexus.lan</span> · Restricted to <span class="mono">192.168.0.0/16</span> &amp; <span class="mono">100.64.0.0/10</span> · Keys <span class="mono">1–5</span> switch tabs, <span class="mono">⌘K</span> searches</div>
+            <div id="lastSyncedText" class="mono">Auto-syncing every 15s</div>
+          </footer>
+        </div>
       </div>
 
       <div class="toast" id="toast">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#34d399" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--emerald)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
           <polyline points="20 6 9 17 4 12"></polyline>
         </svg>
-        <span id="toastMsg">Copied to clipboard</span>
+        <span id="toastMsg">Copied</span>
       </div>
 
       <script>
@@ -590,28 +1028,38 @@ data:
         const MAIN_TABS = [
           {
             id: "services",
-            label: "Cluster Services",
-            icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>`,
-          },
-          {
-            id: "internal",
-            label: "Platform & Internal Endpoints",
-            icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>`,
-          },
-          {
-            id: "storage",
-            label: "Application Storage",
-            icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>`,
-          },
-          {
-            id: "nodes",
-            label: "K3s Cluster Nodes",
-            icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><line x1="12" y1="3" x2="12" y2="9"/><line x1="19.79" y1="7.5" x2="14.6" y2="10.5"/><line x1="19.79" y1="16.5" x2="14.6" y2="13.5"/><line x1="12" y1="21" x2="12" y2="15"/><line x1="4.21" y1="16.5" x2="9.4" y2="13.5"/><line x1="4.21" y1="7.5" x2="9.4" y2="10.5"/></svg>`,
+            key: "1",
+            label: "Services",
+            title: "Cluster Services",
+            icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>`,
           },
           {
             id: "proxmox",
-            label: "Proxmox VE Hosts",
-            icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="6" rx="2"/><rect x="2" y="15" width="20" height="6" rx="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></svg>`,
+            key: "2",
+            label: "Proxmox VE",
+            title: "Proxmox VE Hosts",
+            icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="6" rx="2"/><rect x="2" y="15" width="20" height="6" rx="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></svg>`,
+          },
+          {
+            id: "nodes",
+            key: "3",
+            label: "K3s Nodes",
+            title: "K3s Cluster Nodes",
+            icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><line x1="12" y1="3" x2="12" y2="9"/><line x1="19.79" y1="7.5" x2="14.6" y2="10.5"/><line x1="19.79" y1="16.5" x2="14.6" y2="13.5"/><line x1="12" y1="21" x2="12" y2="15"/><line x1="4.21" y1="16.5" x2="9.4" y2="13.5"/><line x1="4.21" y1="7.5" x2="9.4" y2="10.5"/></svg>`,
+          },
+          {
+            id: "storage",
+            key: "4",
+            label: "Storage",
+            title: "Application Storage",
+            icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>`,
+          },
+          {
+            id: "internal",
+            key: "5",
+            label: "Internal",
+            title: "Platform & Internal Endpoints",
+            icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>`,
           },
         ];
 
@@ -646,7 +1094,7 @@ data:
           const vp = document.getElementById("tabViewport");
           vp.style.animation = "none";
           void vp.offsetWidth;
-          vp.style.animation = "fadeSlideIn 0.2s ease-out";
+          vp.style.animation = "fadeIn 0.16s ease-out";
           renderAll();
         }
 
@@ -679,10 +1127,10 @@ data:
         }
 
         function barColor(pct) {
-          if (pct == null) return "#64748b";
-          if (pct >= 85) return "#f43f5e";
-          if (pct >= 68) return "#f59e0b";
-          return "#10b981";
+          if (pct == null) return "#71717a";
+          if (pct >= 85) return "#fb7185";
+          if (pct >= 68) return "#fbbf24";
+          return "#34d399";
         }
 
         function showToast(msg) {
@@ -723,9 +1171,6 @@ data:
 
         function updateClock() {
           const now = new Date();
-          const hrs = now.getHours();
-          const greet = hrs < 12 ? "Good morning" : hrs < 18 ? "Good afternoon" : "Good evening";
-          document.getElementById("greetingTitle").textContent = `${greet} · Homelab Hub`;
           document.getElementById("clockDisplay").textContent = now.toLocaleTimeString([], {
             hour: "2-digit", minute: "2-digit", second: "2-digit",
           });
@@ -734,14 +1179,13 @@ data:
         function matchesServiceSearch(svc) {
           if (!searchQuery) return true;
           const q = searchQuery.toLowerCase();
-          const haystack = [
+          return [
             svc.title, svc.subtitle, svc.description, svc.namespace, svc.name,
             svc.addressDisplay, svc.lanAddress, svc.primaryUrl, svc.category,
             ...(svc.tags || []),
             ...(svc.volumes || []).map((v) => v.name),
             ...(svc.ingressLinks || []).map((l) => l.label),
-          ].filter(Boolean).join(" ").toLowerCase();
-          return haystack.includes(q);
+          ].filter(Boolean).join(" ").toLowerCase().includes(q);
         }
 
         function matchesVolumeSearch(vol) {
@@ -762,13 +1206,9 @@ data:
           if (!searchQuery) return true;
           const q = searchQuery.toLowerCase();
           return [
-            host.name,
-            host.ip,
-            host.role,
-            host.version,
+            host.name, host.ip, host.role, host.version,
             ...(host.guests || []).map((g) => `${g.vmid} ${g.name}`),
-          ]
-            .filter(Boolean).join(" ").toLowerCase().includes(q);
+          ].filter(Boolean).join(" ").toLowerCase().includes(q);
         }
 
         function matchesCategory(svc) {
@@ -777,203 +1217,180 @@ data:
           return svc.category === activeCategory;
         }
 
-        function renderMainTabs() {
+        function renderSidebarNav() {
           const allSvcs = clusterState.services || [];
-          const exposedCount = allSvcs.filter((s) => !s.internalTier && matchesServiceSearch(s)).length;
-          const internalCount = allSvcs.filter((s) => s.internalTier && matchesServiceSearch(s)).length;
-          const storageCount = (clusterState.storageVolumes || []).filter(matchesVolumeSearch).length;
-          const nodesCount = (clusterState.nodes || []).filter(matchesNodeSearch).length;
-          const proxmoxCount = ((clusterState.proxmox && clusterState.proxmox.hosts) || []).filter(matchesProxmoxSearch).length;
-
           const counts = {
-            services: exposedCount,
-            internal: internalCount,
-            storage: storageCount,
-            nodes: nodesCount,
-            proxmox: proxmoxCount,
+            services: allSvcs.filter((s) => !s.internalTier && matchesServiceSearch(s)).length,
+            proxmox: ((clusterState.proxmox && clusterState.proxmox.hosts) || []).filter(matchesProxmoxSearch).length,
+            nodes: (clusterState.nodes || []).filter(matchesNodeSearch).length,
+            storage: (clusterState.storageVolumes || []).filter(matchesVolumeSearch).length,
+            internal: allSvcs.filter((s) => s.internalTier && matchesServiceSearch(s)).length,
           };
 
           const wrap = document.getElementById("mainTabs");
           wrap.innerHTML = MAIN_TABS.map((t) => {
             const isActive = activeTab === t.id;
             return `
-              <button
-                class="main-tab ${isActive ? "active" : ""}"
-                role="tab"
-                aria-selected="${isActive}"
-                data-tab="${t.id}"
-              >
-                ${t.icon}
-                <span>${escapeHtml(t.label)}</span>
-                <span class="tab-badge">${counts[t.id]}</span>
+              <button class="nav-item ${isActive ? "active" : ""}" role="tab" aria-selected="${isActive}" data-tab="${t.id}">
+                <span class="nav-item-left">${t.icon}<span>${escapeHtml(t.label)}</span></span>
+                <span class="nav-item-right">
+                  <span class="nav-count">${counts[t.id]}</span>
+                  <span class="nav-kbd">${t.key}</span>
+                </span>
               </button>
             `;
           }).join("");
 
-          wrap.querySelectorAll(".main-tab").forEach((btn) => {
+          wrap.querySelectorAll(".nav-item").forEach((btn) => {
             btn.addEventListener("click", () => setActiveTab(btn.dataset.tab));
           });
         }
 
-        function renderSubFilters() {
+        function renderViewHeader() {
+          const tab = MAIN_TABS.find((t) => t.id === activeTab) || MAIN_TABS[0];
+          const c = clusterState.cluster || {};
+          const pve = clusterState.proxmox || {};
+          document.getElementById("viewTitle").textContent = tab.title;
+
+          let subtitle = "";
+          if (activeTab === "services") subtitle = `${c.exposedOnline ?? "--"}/${c.exposedTotal ?? "--"} online`;
+          else if (activeTab === "proxmox") subtitle = `${pve.cpuCoresTotal || "--"} threads · ${formatBytes(pve.memUsedBytes)} / ${formatBytes(pve.memTotalBytes)} RAM`;
+          else if (activeTab === "nodes") subtitle = `${c.cpuCoresTotal || "--"} vCPU · ${formatBytes(c.memUsedBytes)} / ${formatBytes(c.memTotalBytes)} RAM`;
+          else if (activeTab === "storage") subtitle = `${formatBytes(c.pvcUsedBytes)} used / ${formatBytes(c.pvcAllocatedBytes)} provisioned`;
+          else if (activeTab === "internal") subtitle = `${c.internalTotal ?? "--"} cluster endpoints`;
+          document.getElementById("viewSubtitle").textContent = subtitle;
+
           const wrap = document.getElementById("filterPills");
           const searchInput = document.getElementById("searchInput");
 
-          if (activeTab === "storage") {
-            searchInput.placeholder = "Filter application volumes, PVC names, storage classes…";
+          if (activeTab !== "services" && activeTab !== "internal") {
             wrap.innerHTML = "";
-            return;
-          }
-          if (activeTab === "nodes") {
-            searchInput.placeholder = "Filter K3s nodes by hostname, IP, role, OS…";
-            wrap.innerHTML = "";
-            return;
-          }
-          if (activeTab === "proxmox") {
-            searchInput.placeholder = "Filter Proxmox hosts by name, IP, role, or guest VM…";
-            wrap.innerHTML = "";
+            if (activeTab === "storage") searchInput.placeholder = "Filter PVCs, namespaces, storage classes… (⌘K)";
+            else if (activeTab === "nodes") searchInput.placeholder = "Filter K3s nodes by hostname, IP, role… (⌘K)";
+            else searchInput.placeholder = "Filter Proxmox hosts, IPs, or guest VMs… (⌘K)";
             return;
           }
 
           const isInternal = activeTab === "internal";
           searchInput.placeholder = isInternal
-            ? "Filter platform & internal endpoints, ports, namespaces…"
-            : "Filter cluster services, IPs, domains… (Press Enter to launch)";
+            ? "Filter internal endpoints, ports, namespaces… (⌘K)"
+            : "Jump to service, IP, or *.internal DNS… (⌘K, Enter to open)";
 
-          const pool = (clusterState.services || []).filter((s) =>
-            isInternal ? s.internalTier : !s.internalTier
-          );
-
+          const pool = (clusterState.services || []).filter((s) => (isInternal ? s.internalTier : !s.internalTier));
           const availableCats = SERVICE_CATEGORIES.filter((cat) => {
             if (cat.id === "all") return true;
             if (cat.id === "pinned") return pool.some((s) => pinnedIds.has(s.id));
             return pool.some((s) => s.category === cat.id);
           });
-
-          if (!availableCats.some((c) => c.id === activeCategory)) {
-            activeCategory = "all";
-          }
+          if (!availableCats.some((cat) => cat.id === activeCategory)) activeCategory = "all";
 
           wrap.innerHTML = availableCats.map((cat) => {
             let count = 0;
             if (cat.id === "all") count = pool.length;
             else if (cat.id === "pinned") count = pool.filter((s) => pinnedIds.has(s.id)).length;
             else count = pool.filter((s) => s.category === cat.id).length;
-            const active = activeCategory === cat.id ? "active" : "";
-            return `<button class="filter-pill ${active}" data-cat="${cat.id}"><span>${escapeHtml(cat.label)}</span><span class="pill-count">${count}</span></button>`;
+            return `<button class="filter-pill ${activeCategory === cat.id ? "active" : ""}" data-cat="${cat.id}"><span>${escapeHtml(cat.label)}</span><span class="pill-count">${count}</span></button>`;
           }).join("");
 
           wrap.querySelectorAll(".filter-pill").forEach((btn) => {
-            btn.addEventListener("click", () => {
-              activeCategory = btn.dataset.cat;
-              renderAll();
-            });
+            btn.addEventListener("click", () => { activeCategory = btn.dataset.cat; renderAll(); });
           });
         }
 
-        function renderCard(svc) {
+        function renderServiceCard(svc) {
           const iconSvg = ICONS[svc.icon] || ICONS.cube;
           const isPinned = pinnedIds.has(svc.id);
-          let statusClass = "status-standby";
-          let statusLabel = "Standby · 0 pods";
+          let statusClass = "standby";
+          let statusLabel = "Standby";
           if (svc.status === "online") {
-            statusClass = "status-online";
-            statusLabel = svc.latencyMs != null ? `Online · ${svc.latencyMs}ms` : "Online";
+            statusClass = "online";
+            statusLabel = svc.latencyMs != null ? `${svc.latencyMs}ms` : "Online";
           } else if (svc.status === "degraded") {
-            statusClass = "status-degraded";
+            statusClass = "degraded";
             statusLabel = "Unreachable";
           }
 
-          const wanClass = svc.isWanDynamic ? "wan-chip" : "";
-          const wanPrefix = svc.isWanDynamic ? "🌐 WAN " : "";
+          const primaryDns = (svc.ingressLinks && svc.ingressLinks[0]) ? svc.ingressLinks[0] : null;
+          const openHref = primaryDns ? primaryDns.url : svc.primaryUrl;
+          const openLabel = primaryDns ? primaryDns.label : (svc.addressDisplay || `Open ${svc.title}`);
+
           const addressChip = svc.addressDisplay
-            ? `<span class="meta-chip copyable ${wanClass}" data-copy="${escapeHtml(svc.addressDisplay)}" title="Click to copy ${escapeHtml(svc.addressDisplay)}">${wanPrefix}${escapeHtml(svc.addressDisplay)}</span>`
+            ? `<span class="chip copyable ${svc.isWanDynamic ? "wan" : ""}" data-copy="${escapeHtml(svc.addressDisplay)}" title="Copy ${escapeHtml(svc.addressDisplay)}">${svc.isWanDynamic ? "WAN " : ""}${escapeHtml(svc.addressDisplay)}</span>`
             : "";
 
           let storageChip = "";
           if (svc.volumes && svc.volumes.length > 0) {
-            const vNames = svc.volumes.map((v) => v.name).join(", ");
             const hasUsed = svc.volumes.some((v) => v.usedBytes != null);
             const usedStr = hasUsed ? `${formatBytes(svc.storageUsedBytes)} / ` : "";
-            const allocStr = formatBytes(svc.storageAllocatedBytes);
-            storageChip = `<span class="meta-chip storage-chip copyable" data-goto-tab="storage" title="Persistent Volume: ${escapeHtml(vNames)} (click to inspect volumes)">💾 ${escapeHtml(usedStr + allocStr)}</span>`;
+            storageChip = `<span class="chip copyable" data-goto-tab="storage" title="Inspect volumes">${escapeHtml(usedStr + formatBytes(svc.storageAllocatedBytes))}</span>`;
           }
 
-          const tagChips = (svc.tags || []).slice(0, 2).map((t) => `<span class="meta-chip">${escapeHtml(t)}</span>`).join("");
-
           let primaryBtn = "";
-          if (svc.primaryUrl) {
-            primaryBtn = `<a class="btn-primary" href="${escapeHtml(svc.primaryUrl)}" target="_blank" rel="noopener noreferrer">
-              <span>Open ${escapeHtml(svc.title)}</span>
+          if (openHref) {
+            primaryBtn = `<a class="btn-primary" href="${escapeHtml(openHref)}" target="_blank" rel="noopener noreferrer">
+              <span>${escapeHtml(openLabel)}</span>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="7" y1="17" x2="17" y2="7"></line><polyline points="7 7 17 7 17 17"></polyline></svg>
             </a>`;
           } else if (svc.copyValue) {
             primaryBtn = `<button class="btn-primary" data-copy="${escapeHtml(svc.copyValue)}" data-label="${escapeHtml(svc.copyValue)}">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
               <span>${escapeHtml(svc.copyLabel || "Copy Endpoint")}</span>
             </button>`;
           } else if (svc.portForward) {
             primaryBtn = `<button class="btn-primary" data-copy="${escapeHtml(svc.portForward)}" data-label="port-forward command">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"></polyline><line x1="12" y1="19" x2="20" y2="19"></line></svg>
               <span>Copy port-forward</span>
             </button>`;
           }
 
           const extraLinks = (svc.ingressLinks || [])
-            .filter((l) => l.url !== svc.primaryUrl)
-            .map((l) => `<a class="btn-secondary" href="${escapeHtml(l.url)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(l.url)}">
-              <span>${escapeHtml(l.label)}</span>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="7" y1="17" x2="17" y2="7"></line><polyline points="7 7 17 7 17 17"></polyline></svg>
-            </a>`).join("");
+            .filter((l) => l.url !== openHref)
+            .map((l) => `<a class="btn-secondary" href="${escapeHtml(l.url)}" target="_blank" rel="noopener noreferrer"><span>${escapeHtml(l.label)}</span></a>`)
+            .join("");
 
-          const secondaryCopy = svc.primaryUrl && svc.copyValue
-            ? `<button class="btn-secondary" data-copy="${escapeHtml(svc.copyValue)}" data-label="${escapeHtml(svc.copyLabel || svc.copyValue)}"><span>${escapeHtml(svc.copyLabel || "Copy IP")}</span></button>`
+          const directIpBtn = primaryDns && svc.primaryUrl && svc.primaryUrl !== openHref
+            ? `<a class="btn-secondary mono" href="${escapeHtml(svc.primaryUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(svc.addressDisplay || "Direct IP")}</a>`
             : "";
 
-          const lanFallbackCopy = svc.lanAddress
-            ? `<button class="btn-secondary" data-copy="${escapeHtml(svc.lanAddress)}" data-label="LAN ${escapeHtml(svc.lanAddress)}" title="Copy internal LAN address"><span>LAN ${escapeHtml(svc.lanAddress)}</span></button>`
+          const secondaryCopy = openHref && svc.copyValue
+            ? `<button class="btn-secondary mono" data-copy="${escapeHtml(svc.copyValue)}" data-label="${escapeHtml(svc.copyLabel || svc.copyValue)}">${escapeHtml(svc.copyLabel || "Copy IP")}</button>`
+            : "";
+
+          const lanCopy = svc.lanAddress
+            ? `<button class="btn-secondary mono" data-copy="${escapeHtml(svc.lanAddress)}" data-label="LAN ${escapeHtml(svc.lanAddress)}">LAN ${escapeHtml(svc.lanAddress)}</button>`
             : "";
 
           return `
-            <article class="service-card" style="--card-accent: ${escapeHtml(svc.accent || "#6366f1")}">
-              <div>
-                <div class="card-top">
-                  <div class="card-identity">
+            <article class="svc-card" style="--card-accent:${escapeHtml(svc.accent || "#818cf8")}">
+              <div style="display:flex;flex-direction:column;gap:0.6rem;">
+                <div class="svc-head">
+                  <div class="svc-ident">
                     <div class="svc-icon">${iconSvg}</div>
                     <div class="svc-titles">
-                      <div class="svc-name">${escapeHtml(svc.title)}</div>
-                      <div class="svc-subtitle">${escapeHtml(svc.subtitle)}</div>
+                      <div class="svc-name"><span class="accent-dot"></span><span>${escapeHtml(svc.title)}</span></div>
+                      <div class="svc-sub">${escapeHtml(svc.subtitle)}</div>
                     </div>
                   </div>
-                  <div class="card-badges">
-                    <span class="status-badge ${statusClass}"><span class="status-dot"></span><span>${escapeHtml(statusLabel)}</span></span>
-                    <button class="pin-btn ${isPinned ? "pinned" : ""}" data-pin="${escapeHtml(svc.id)}" title="${isPinned ? "Unpin service" : "Pin to top"}">
+                  <div class="svc-head-right">
+                    <span class="badge ${statusClass}"><span class="badge-dot"></span><span>${escapeHtml(statusLabel)}</span></span>
+                    <button class="pin-btn ${isPinned ? "pinned" : ""}" data-pin="${escapeHtml(svc.id)}" title="${isPinned ? "Unpin" : "Pin"}">
                       <svg viewBox="0 0 24 24" fill="${isPinned ? "currentColor" : "none"}" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
                     </button>
                   </div>
                 </div>
-                <p class="svc-desc" style="margin-top:0.82rem;">${escapeHtml(svc.description)}</p>
+                <p class="svc-desc">${escapeHtml(svc.description)}</p>
               </div>
-              <div style="display:flex;flex-direction:column;gap:0.75rem;">
+              <div style="display:flex;flex-direction:column;gap:0.65rem;">
                 <div class="meta-row">
-                  <span class="meta-chip">ns/${escapeHtml(svc.namespace)}</span>
+                  <span class="chip">ns/${escapeHtml(svc.namespace)}</span>
                   ${addressChip}
                   ${storageChip}
-                  ${tagChips}
                 </div>
-                <div class="card-actions">${primaryBtn}${extraLinks}${secondaryCopy}${lanFallbackCopy}</div>
+                <div class="card-actions">${primaryBtn}${directIpBtn}${extraLinks}${secondaryCopy}${lanCopy}</div>
               </div>
-            </article>`;
+            </article>
+          `;
         }
 
         function wireInteractions(container) {
-          container.querySelectorAll(".service-card").forEach((card) => {
-            card.addEventListener("mousemove", (e) => {
-              const rect = card.getBoundingClientRect();
-              card.style.setProperty("--mouse-x", `${e.clientX - rect.left}px`);
-              card.style.setProperty("--mouse-y", `${e.clientY - rect.top}px`);
-            });
-          });
           container.querySelectorAll("[data-copy]").forEach((el) => {
             el.addEventListener("click", (e) => {
               e.preventDefault();
@@ -994,11 +1411,8 @@ data:
             (s) => (isInternal ? s.internalTier : !s.internalTier) && matchesServiceSearch(s) && matchesCategory(s)
           );
 
-          if (filtered.length === 0) {
-            vp.innerHTML = `<div class="empty-state">
-              <div style="font-size:1rem;font-weight:600;color:var(--text-primary);margin-bottom:0.35rem;">No matching endpoints in this tab</div>
-              <div style="font-size:0.84rem;">Try clearing your search filter or checking the other tabs above.</div>
-            </div>`;
+          if (!filtered.length) {
+            vp.innerHTML = `<div class="empty-state">No matching endpoints in this view. Try clearing the search filter.</div>`;
             return;
           }
 
@@ -1008,53 +1422,200 @@ data:
           const mainList = filtered.filter((s) => !pinnedList.includes(s));
 
           let html = "";
-          if (pinnedList.length > 0) {
-            html += `
-              <div class="section-header">
-                <div class="section-title"><span>★ Pinned Favorites</span></div>
-                <div class="section-line"></div>
-              </div>
-              <div class="cards-grid" style="margin-bottom:1.5rem;">${pinnedList.map(renderCard).join("")}</div>
-            `;
+          if (pinnedList.length) {
+            html += `<div class="section-divider">Pinned (${pinnedList.length})</div>
+              <div class="cards-grid">${pinnedList.map(renderServiceCard).join("")}</div>`;
           }
-
-          const heading = isInternal
-            ? `Platform &amp; Internal Cluster Endpoints (${mainList.length})`
-            : `Cluster Services (${mainList.length})`;
-
-          if (mainList.length > 0) {
-            html += `
-              <div class="section-header">
-                <div class="section-title"><span>${heading}</span></div>
-                <div class="section-line"></div>
-              </div>
-              <div class="cards-grid">${mainList.map(renderCard).join("")}</div>
-            `;
+          if (mainList.length) {
+            if (pinnedList.length) html += `<div class="section-divider">All Endpoints (${mainList.length})</div>`;
+            html += `<div class="cards-grid">${mainList.map(renderServiceCard).join("")}</div>`;
           }
 
           vp.innerHTML = html;
           wireInteractions(vp);
         }
 
+        function renderMetricBar(label, rightText, pct) {
+          const width = pct != null ? Math.min(100, Math.max(1, pct)) : 0;
+          return `
+            <div class="metric-row">
+              <div class="metric-head">
+                <span class="metric-label">${escapeHtml(label)}</span>
+                <span class="metric-val">${escapeHtml(rightText)}</span>
+              </div>
+              <div class="progress-track">
+                <div class="progress-fill" style="width:${width}%;background:${barColor(pct)};"></div>
+              </div>
+            </div>
+          `;
+        }
+
+        function renderProxmoxTab() {
+          const vp = document.getElementById("tabViewport");
+          const pve = clusterState.proxmox || {};
+          const hosts = (pve.hosts || []).filter(matchesProxmoxSearch);
+
+          if (!hosts.length) {
+            vp.innerHTML = `<div class="empty-state">No matching Proxmox VE physical hosts found.</div>`;
+            return;
+          }
+
+          const quorumBadge = pve.quorate
+            ? `<span class="badge online"><span class="badge-dot"></span>Quorate · ${pve.hostsOnline || 0}/${pve.hostsTotal || 0}</span>`
+            : `<span class="badge degraded"><span class="badge-dot"></span>Quorum Degraded</span>`;
+
+          const lvmPct = pve.lvmPercent != null ? Math.min(100, Math.max(0.8, pve.lvmPercent)) : 0;
+
+          const bannerHtml = `
+            <div class="summary-banner">
+              <div class="banner-top">
+                <div class="banner-title">
+                  <span>Proxmox VE Cluster (${escapeHtml(pve.clusterName || "homelab")})</span>
+                  ${pve.version ? `<span class="chip">v${escapeHtml(pve.version)}</span>` : ""}
+                  ${quorumBadge}
+                </div>
+                <a class="btn-primary" href="${escapeHtml(pve.primaryUiUrl || "https://proxmox.internal:8006")}" target="_blank" rel="noopener noreferrer">
+                  <span>proxmox.internal:8006</span>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="7" y1="17" x2="17" y2="7"></line><polyline points="7 7 17 7 17 17"></polyline></svg>
+                </a>
+              </div>
+              <div class="banner-metrics">
+                <span>CPU <strong>${pve.cpuPercentAvg != null ? pve.cpuPercentAvg + "%" : "--"}</strong> (${pve.cpuCoresTotal || 0}T)</span>
+                <span>RAM <strong>${formatBytes(pve.memUsedBytes)}</strong> / ${formatBytes(pve.memTotalBytes)} (${pve.memPercent ?? "--"}%)</span>
+                <span>LVM <strong>${formatBytes(pve.lvmUsedBytes)}</strong> / ${formatBytes(pve.lvmTotalBytes)} (${pve.lvmPercent ?? "--"}%)</span>
+                <span>Guests <strong>${pve.runningVms || 0} VMs</strong> (+${pve.templatesTotal || 0} templates)</span>
+              </div>
+              <div class="progress-track">
+                <div class="progress-fill" style="width:${lvmPct}%;background:${barColor(pve.lvmPercent)};"></div>
+              </div>
+            </div>
+          `;
+
+          const cardsHtml = hosts.map((h) => {
+            const cpuText = h.cpuPercent != null ? `${h.cpuPercent}% · ${h.cpuCores}T` : `${h.cpuCores}T`;
+            const memText = h.memUsedBytes != null && h.memTotalBytes
+              ? `${formatBytes(h.memUsedBytes)} / ${formatBytes(h.memTotalBytes)} (${h.memPercent}%)`
+              : formatBytes(h.memTotalBytes);
+            const rootText = h.rootDiskUsedBytes != null && h.rootDiskTotalBytes
+              ? `${formatBytes(h.rootDiskUsedBytes)} / ${formatBytes(h.rootDiskTotalBytes)} (${h.rootDiskPercent}%)`
+              : formatBytes(h.rootDiskTotalBytes);
+            const lvmText = h.lvmUsedBytes != null && h.lvmTotalBytes
+              ? `${formatBytes(h.lvmUsedBytes)} / ${formatBytes(h.lvmTotalBytes)} (${h.lvmPercent}%)`
+              : formatBytes(h.lvmTotalBytes);
+            const uptime = formatUptime(h.uptimeSeconds);
+
+            const guestChips = (h.guests || []).map((g) => `
+              <span class="chip" title="VMID ${escapeHtml(g.vmid)} · ${g.cpuCores} vCPU · ${formatBytes(g.memUsedBytes)}/${formatBytes(g.memTotalBytes)}">
+                <span class="badge-dot" style="color:${g.running ? "var(--emerald)" : "var(--text-muted)"}"></span>
+                <span>${escapeHtml(g.vmid)} · ${escapeHtml(g.name)}</span>
+              </span>
+            `).join("");
+
+            const uiBtn = h.uiUrl
+              ? `<a class="btn-secondary mono" style="height:26px;padding:0 0.5rem;font-size:0.7rem;" href="${escapeHtml(h.uiUrl)}" target="_blank" rel="noopener noreferrer">UI :8006 ↗</a>`
+              : "";
+
+            return `
+              <div class="node-card">
+                <div class="node-top">
+                  <span class="node-name">
+                    <span class="badge-dot" style="color:${h.online ? "var(--emerald)" : "var(--rose)"}"></span>
+                    <span>${escapeHtml(h.name)}</span>
+                    <span class="badge pve">#${escapeHtml(h.nodeId || "-")}</span>
+                  </span>
+                  ${uiBtn}
+                </div>
+                <div class="node-submeta">
+                  <span>${escapeHtml(h.ip || "LAN")} · ${escapeHtml(h.role)}</span>
+                  <span>${uptime ? `up ${escapeHtml(uptime)}` : escapeHtml(h.version)}</span>
+                </div>
+                <div class="metrics-stack">
+                  ${renderMetricBar("CPU", cpuText, h.cpuPercent)}
+                  ${renderMetricBar("RAM", memText, h.memPercent)}
+                  ${renderMetricBar("Root (local)", rootText, h.rootDiskPercent)}
+                  ${renderMetricBar("Thin Pool (local-lvm)", lvmText, h.lvmPercent)}
+                </div>
+                <div style="display:flex;flex-direction:column;gap:0.4rem;padding-top:0.5rem;border-top:1px solid var(--border);">
+                  <div class="node-submeta">
+                    <span>Hosted VMs (${(h.guests || []).length})</span>
+                    <span>${escapeHtml(h.version)}</span>
+                  </div>
+                  <div class="meta-row">${guestChips || `<span class="chip">No active VMs</span>`}</div>
+                </div>
+              </div>
+            `;
+          }).join("");
+
+          vp.innerHTML = bannerHtml + `<div class="nodes-grid">${cardsHtml}</div>`;
+        }
+
+        function renderNodesTab() {
+          const vp = document.getElementById("tabViewport");
+          const nodes = (clusterState.nodes || []).filter(matchesNodeSearch);
+
+          if (!nodes.length) {
+            vp.innerHTML = `<div class="empty-state">No matching K3s nodes found.</div>`;
+            return;
+          }
+
+          const cardsHtml = nodes.map((n) => {
+            const isCp = (n.roles || []).includes("control-plane");
+            const cpuText = n.cpuPercent != null ? `${n.cpuPercent}% · ${n.cpuCores} vCPU` : `${n.cpuCores} vCPU`;
+            const memText = n.memUsedBytes != null && n.memTotalBytes
+              ? `${formatBytes(n.memUsedBytes)} / ${formatBytes(n.memTotalBytes)} (${n.memPercent}%)`
+              : formatBytes(n.memTotalBytes);
+            const diskText = n.diskUsedBytes != null && n.diskTotalBytes
+              ? `${formatBytes(n.diskUsedBytes)} / ${formatBytes(n.diskTotalBytes)} (${n.diskPercent}%)`
+              : formatBytes(n.diskTotalBytes);
+            const uptime = formatUptime(n.uptimeSeconds);
+
+            return `
+              <div class="node-card">
+                <div class="node-top">
+                  <span class="node-name">
+                    <span class="badge-dot" style="color:${n.ready ? "var(--emerald)" : "var(--rose)"}"></span>
+                    <span>${escapeHtml(n.name)}</span>
+                  </span>
+                  <span class="badge ${isCp ? "cp" : ""}">${isCp ? "control-plane" : "worker"}</span>
+                </div>
+                <div class="node-submeta">
+                  <span>${escapeHtml(n.ip)} · ${n.podCount} pods</span>
+                  <span>${uptime ? `up ${escapeHtml(uptime)}` : escapeHtml(n.kubeletVersion)}${n.load1 != null ? ` · load ${n.load1}` : ""}</span>
+                </div>
+                <div class="metrics-stack">
+                  ${renderMetricBar("CPU", cpuText, n.cpuPercent)}
+                  ${renderMetricBar("RAM", memText, n.memPercent)}
+                  ${renderMetricBar("Root Disk", diskText, n.diskPercent)}
+                </div>
+                <div class="node-submeta" style="padding-top:0.45rem;border-top:1px solid var(--border);">
+                  <span>${escapeHtml(n.osImage || "Linux")}</span>
+                  <span>${escapeHtml(n.kubeletVersion)}</span>
+                </div>
+              </div>
+            `;
+          }).join("");
+
+          vp.innerHTML = `<div class="nodes-grid">${cardsHtml}</div>`;
+        }
+
         function renderStorageTab() {
           const vp = document.getElementById("tabViewport");
           const vols = (clusterState.storageVolumes || []).filter(matchesVolumeSearch);
           const pool = clusterState.nfsPool;
-          const c = clusterState.cluster || {};
 
           let bannerHtml = "";
           if (pool) {
             const pct = Math.min(100, Math.max(0, pool.usedPercent || 0));
             bannerHtml = `
-              <div class="nas-banner">
-                <div class="nas-banner-top">
-                  <div class="nas-title">
-                    <span>🗄️ Shared NFS Storage Backing Pool</span>
-                    <span class="meta-chip">${escapeHtml(pool.server)}:${escapeHtml(pool.exportPath)}</span>
+              <div class="summary-banner">
+                <div class="banner-top">
+                  <div class="banner-title">
+                    <span>Shared NFS Storage Pool</span>
+                    <span class="chip">${escapeHtml(pool.server)}:${escapeHtml(pool.exportPath)}</span>
                   </div>
-                  <div class="nas-stats">
-                    <span>NAS Used: <strong>${formatBytes(pool.usedBytes)}</strong> / ${formatBytes(pool.totalBytes)} (${pool.usedPercent}%)</span>
-                    <span>Free: <strong>${formatBytes(pool.availBytes)}</strong></span>
+                  <div class="banner-metrics">
+                    <span>Used <strong>${formatBytes(pool.usedBytes)}</strong> / ${formatBytes(pool.totalBytes)} (${pool.usedPercent}%)</span>
+                    <span>Free <strong>${formatBytes(pool.availBytes)}</strong></span>
                   </div>
                 </div>
                 <div class="progress-track">
@@ -1072,303 +1633,88 @@ data:
           const cardsHtml = vols.map((v) => {
             const iconSvg = ICONS[v.appIcon] || ICONS.cube;
             const pct = v.usedPercent != null ? Math.min(100, Math.max(0.8, v.usedPercent)) : 0;
-            const usedText = v.usedBytes != null
-              ? `${formatBytes(v.usedBytes)}${v.usedPartial ? "+" : ""}`
-              : "N/A";
+            const usedText = v.usedBytes != null ? `${formatBytes(v.usedBytes)}${v.usedPartial ? "+" : ""}` : "N/A";
             const pctText = v.usedPercent != null ? `${v.usedPercent}%` : v.phase;
-            const mountBadge = v.isMounted
-              ? `<span class="status-badge status-online"><span class="status-dot"></span>Mounted</span>`
-              : `<span class="status-badge status-standby"><span class="status-dot"></span>Unmounted</span>`;
 
             return `
-              <div class="storage-card" style="--vol-accent:${escapeHtml(v.appAccent || "#6366f1")}">
-                <div class="storage-top">
-                  <div class="storage-app">
-                    <div class="storage-icon">${iconSvg}</div>
-                    <div style="min-width:0;">
-                      <div class="storage-app-name">${escapeHtml(v.appTitle)}</div>
-                      <div class="storage-pvc-name" title="${escapeHtml(v.namespace + "/" + v.name)}">${escapeHtml(v.name)}</div>
+              <div class="node-card">
+                <div class="node-top">
+                  <div class="svc-ident">
+                    <div class="svc-icon" style="--card-accent:${escapeHtml(v.appAccent || "#818cf8")}">${iconSvg}</div>
+                    <div class="svc-titles">
+                      <div class="svc-name" style="font-size:0.84rem;">${escapeHtml(v.appTitle)}</div>
+                      <div class="svc-sub mono">${escapeHtml(v.name)}</div>
                     </div>
                   </div>
-                  ${mountBadge}
+                  <span class="badge ${v.isMounted ? "online" : "standby"}"><span class="badge-dot"></span>${v.isMounted ? "Mounted" : "Unmounted"}</span>
                 </div>
-
-                <div class="storage-numbers">
-                  <span><span class="storage-used-val">${escapeHtml(usedText)}</span> <span style="color:var(--text-muted)">/ ${escapeHtml(formatBytes(v.allocatedBytes))} (${escapeHtml(v.capacityDisplay)})</span></span>
-                  <span style="color:var(--text-secondary)">${escapeHtml(pctText)}</span>
-                </div>
-
-                <div class="progress-track">
-                  <div class="progress-fill" style="width:${pct}%;background:${barColor(v.usedPercent)};"></div>
-                </div>
-
+                ${renderMetricBar(`${usedText} / ${formatBytes(v.allocatedBytes)} (${v.capacityDisplay})`, pctText, v.usedPercent)}
                 <div class="meta-row">
-                  <span class="meta-chip">ns/${escapeHtml(v.namespace)}</span>
-                  ${v.storageClass ? `<span class="meta-chip">${escapeHtml(v.storageClass)}</span>` : ""}
-                  ${(v.accessModes || []).map((m) => `<span class="meta-chip">${escapeHtml(m)}</span>`).join("")}
+                  <span class="chip">ns/${escapeHtml(v.namespace)}</span>
+                  ${v.storageClass ? `<span class="chip">${escapeHtml(v.storageClass)}</span>` : ""}
+                  ${(v.accessModes || []).map((m) => `<span class="chip">${escapeHtml(m)}</span>`).join("")}
                 </div>
               </div>
             `;
           }).join("");
 
-          vp.innerHTML = `
-            <div class="section-header">
-              <div class="section-title"><span>Application Storage &amp; Persistent Volumes</span></div>
-              <div class="section-line"></div>
-              <div class="section-summary">${vols.length} PVCs · ${formatBytes(c.pvcUsedBytes)} used / ${formatBytes(c.pvcAllocatedBytes)} provisioned</div>
-            </div>
-            ${bannerHtml}
-            <div class="storage-grid">${cardsHtml}</div>
-          `;
-        }
-
-        function renderMetricBar(label, rightText, pct) {
-          const width = pct != null ? Math.min(100, Math.max(1, pct)) : 0;
-          const color = barColor(pct);
-          return `
-            <div class="metric-row">
-              <div class="metric-header">
-                <span class="metric-label">${escapeHtml(label)}</span>
-                <span class="metric-val">${escapeHtml(rightText)}</span>
-              </div>
-              <div class="progress-track">
-                <div class="progress-fill" style="width:${width}%;background:${color};"></div>
-              </div>
-            </div>
-          `;
-        }
-
-        function renderNodesTab() {
-          const vp = document.getElementById("tabViewport");
-          const nodes = (clusterState.nodes || []).filter(matchesNodeSearch);
-          const c = clusterState.cluster || {};
-
-          if (!nodes.length) {
-            vp.innerHTML = `<div class="empty-state">No matching K3s nodes found.</div>`;
-            return;
-          }
-
-          const cardsHtml = nodes.map((n) => {
-            const isCp = (n.roles || []).includes("control-plane");
-            const cpuText = n.cpuPercent != null
-              ? `${n.cpuPercent}% · ${n.cpuCores} vCPU`
-              : `${n.cpuCores} vCPU`;
-            const memText = n.memUsedBytes != null && n.memTotalBytes
-              ? `${formatBytes(n.memUsedBytes)} / ${formatBytes(n.memTotalBytes)} (${n.memPercent}%)`
-              : formatBytes(n.memTotalBytes);
-            const diskText = n.diskUsedBytes != null && n.diskTotalBytes
-              ? `${formatBytes(n.diskUsedBytes)} / ${formatBytes(n.diskTotalBytes)} (${n.diskPercent}%)`
-              : formatBytes(n.diskTotalBytes);
-            const uptime = formatUptime(n.uptimeSeconds);
-
-            return `
-              <div class="node-card">
-                <div class="node-top">
-                  <span class="node-name">
-                    <span class="status-dot" style="color:${n.ready ? "#34d399" : "#f43f5e"}"></span>
-                    <span>${escapeHtml(n.name)}</span>
-                  </span>
-                  <span class="node-role ${isCp ? "cp" : ""}">${isCp ? "control-plane" : "worker"}</span>
-                </div>
-
-                <div class="node-submeta">
-                  <span>${escapeHtml(n.ip)} · ${n.podCount} pods</span>
-                  <span>${uptime ? `up ${escapeHtml(uptime)}` : escapeHtml(n.kubeletVersion)}${n.load1 != null ? ` · load ${n.load1}` : ""}</span>
-                </div>
-
-                <div class="node-metrics">
-                  ${renderMetricBar("CPU", cpuText, n.cpuPercent)}
-                  ${renderMetricBar("RAM", memText, n.memPercent)}
-                  ${renderMetricBar("Root Disk", diskText, n.diskPercent)}
-                </div>
-
-                <div class="node-submeta" style="padding-top:0.15rem;border-top:1px solid var(--border-subtle);">
-                  <span>${escapeHtml(n.osImage || "Linux")}</span>
-                  <span>${escapeHtml(n.kubeletVersion)}</span>
-                </div>
-              </div>
-            `;
-          }).join("");
-
-          vp.innerHTML = `
-            <div class="section-header">
-              <div class="section-title"><span>K3s Cluster Nodes · CPU, RAM &amp; Disk Telemetry</span></div>
-              <div class="section-line"></div>
-              <div class="section-summary">${c.cpuCoresTotal || "--"} vCPU · ${formatBytes(c.memUsedBytes)} / ${formatBytes(c.memTotalBytes)} RAM · ${formatBytes(c.nodeDiskUsedBytes)} / ${formatBytes(c.nodeDiskTotalBytes)} Disk</div>
-            </div>
-            <div class="nodes-grid">${cardsHtml}</div>
-          `;
-        }
-
-        function renderProxmoxTab() {
-          const vp = document.getElementById("tabViewport");
-          const pve = clusterState.proxmox || {};
-          const hosts = (pve.hosts || []).filter(matchesProxmoxSearch);
-
-          if (!hosts.length) {
-            vp.innerHTML = `<div class="empty-state">No matching Proxmox VE physical hosts found.</div>`;
-            return;
-          }
-
-          const quorumBadge = pve.quorate
-            ? `<span class="status-badge status-online"><span class="status-dot"></span>Corosync Quorate · ${pve.hostsOnline || 0}/${pve.hostsTotal || 0} Online</span>`
-            : `<span class="status-badge status-degraded"><span class="status-dot"></span>Quorum Degraded</span>`;
-
-          const lvmPct = pve.lvmPercent != null ? Math.min(100, Math.max(0.8, pve.lvmPercent)) : 0;
-          const bannerHtml = `
-            <div class="nas-banner" style="background:linear-gradient(135deg, rgba(249, 115, 22, 0.12) 0%, rgba(99, 102, 241, 0.08) 100%), var(--bg-card);">
-              <div class="nas-banner-top">
-                <div class="nas-title">
-                  <span>🟠 Proxmox VE Hypervisor Cluster (${escapeHtml(pve.clusterName || "homelab")})</span>
-                  ${pve.version ? `<span class="meta-chip">v${escapeHtml(pve.version)}</span>` : ""}
-                  ${quorumBadge}
-                </div>
-                <div style="display:flex;align-items:center;gap:0.6rem;flex-wrap:wrap;">
-                  <a class="btn-secondary" style="height:32px;" href="${escapeHtml(pve.primaryUiUrl || "https://proxmox.internal:8006")}" target="_blank" rel="noopener noreferrer">
-                    <span>proxmox.internal:8006</span>
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="7" y1="17" x2="17" y2="7"></line><polyline points="7 7 17 7 17 17"></polyline></svg>
-                  </a>
-                </div>
-              </div>
-              <div class="nas-stats">
-                <span>Physical CPU: <strong>${pve.cpuPercentAvg != null ? pve.cpuPercentAvg + "%" : "--"}</strong> (${pve.cpuCoresTotal || 0} Threads)</span>
-                <span>Physical RAM: <strong>${formatBytes(pve.memUsedBytes)}</strong> / ${formatBytes(pve.memTotalBytes)} (${pve.memPercent != null ? pve.memPercent + "%" : "--"})</span>
-                <span>Local-LVM Thin Pools: <strong>${formatBytes(pve.lvmUsedBytes)}</strong> / ${formatBytes(pve.lvmTotalBytes)} (${pve.lvmPercent != null ? pve.lvmPercent + "%" : "--"})</span>
-                <span>Guests: <strong>${pve.runningVms || 0} Running VMs</strong> (+${pve.templatesTotal || 0} Templates)</span>
-              </div>
-              <div class="progress-track">
-                <div class="progress-fill" style="width:${lvmPct}%;background:${barColor(pve.lvmPercent)};"></div>
-              </div>
-            </div>
-          `;
-
-          const cardsHtml = hosts.map((h) => {
-            const cpuText = h.cpuPercent != null
-              ? `${h.cpuPercent}% · ${h.cpuCores} Threads`
-              : `${h.cpuCores} Threads`;
-            const memText = h.memUsedBytes != null && h.memTotalBytes
-              ? `${formatBytes(h.memUsedBytes)} / ${formatBytes(h.memTotalBytes)} (${h.memPercent}%)`
-              : formatBytes(h.memTotalBytes);
-            const rootText = h.rootDiskUsedBytes != null && h.rootDiskTotalBytes
-              ? `${formatBytes(h.rootDiskUsedBytes)} / ${formatBytes(h.rootDiskTotalBytes)} (${h.rootDiskPercent}%)`
-              : formatBytes(h.rootDiskTotalBytes);
-            const lvmText = h.lvmUsedBytes != null && h.lvmTotalBytes
-              ? `${formatBytes(h.lvmUsedBytes)} / ${formatBytes(h.lvmTotalBytes)} (${h.lvmPercent}%)`
-              : formatBytes(h.lvmTotalBytes);
-            const uptime = formatUptime(h.uptimeSeconds);
-
-            const guestChips = (h.guests || []).map((g) => {
-              const dotColor = g.running ? "#34d399" : "#64748b";
-              return `<span class="meta-chip" title="VMID ${escapeHtml(g.vmid)} · ${g.cpuCores} vCPU · ${formatBytes(g.memUsedBytes)}/${formatBytes(g.memTotalBytes)} RAM">
-                <span class="status-dot" style="color:${dotColor}"></span>
-                <span>${escapeHtml(g.vmid)} · ${escapeHtml(g.name)}</span>
-              </span>`;
-            }).join("");
-
-            const uiButton = h.uiUrl
-              ? `<a class="btn-secondary" style="height:28px;padding:0 0.55rem;font-size:0.7rem;" href="${escapeHtml(h.uiUrl)}" target="_blank" rel="noopener noreferrer" title="Open ${escapeHtml(h.name)} Proxmox Web UI">
-                  <span>UI :8006</span>
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="7" y1="17" x2="17" y2="7"></line><polyline points="7 7 17 7 17 17"></polyline></svg>
-                </a>`
-              : "";
-
-            return `
-              <div class="node-card">
-                <div class="node-top">
-                  <span class="node-name">
-                    <span class="status-dot" style="color:${h.online ? "#34d399" : "#f43f5e"}"></span>
-                    <span>${escapeHtml(h.name)}</span>
-                    <span class="node-role" style="color:#fb923c;border-color:rgba(249,115,22,0.3);background:rgba(249,115,22,0.11);">node #${escapeHtml(h.nodeId || "-")}</span>
-                  </span>
-                  ${uiButton}
-                </div>
-
-                <div class="node-submeta">
-                  <span>${escapeHtml(h.ip || "LAN")} · ${escapeHtml(h.role)}</span>
-                  <span>${uptime ? `up ${escapeHtml(uptime)}` : escapeHtml(h.version)}</span>
-                </div>
-
-                <div class="node-metrics">
-                  ${renderMetricBar("CPU", cpuText, h.cpuPercent)}
-                  ${renderMetricBar("RAM", memText, h.memPercent)}
-                  ${renderMetricBar("Root Disk (local)", rootText, h.rootDiskPercent)}
-                  ${renderMetricBar("VM Thin Pool (local-lvm)", lvmText, h.lvmPercent)}
-                </div>
-
-                <div style="display:flex;flex-direction:column;gap:0.38rem;padding-top:0.25rem;border-top:1px solid var(--border-subtle);">
-                  <div class="node-submeta">
-                    <span>Hosted VMs (${(h.guests || []).length})</span>
-                    <span>${escapeHtml(h.version)}</span>
-                  </div>
-                  <div class="meta-row">${guestChips || `<span class="meta-chip">No active VMs</span>`}</div>
-                </div>
-              </div>
-            `;
-          }).join("");
-
-          vp.innerHTML = `
-            <div class="section-header">
-              <div class="section-title"><span>Proxmox VE Physical Hosts · CPU, RAM, Disk &amp; Guest VMs</span></div>
-              <div class="section-line"></div>
-              <div class="section-summary">${pve.cpuCoresTotal || "--"} Threads · ${formatBytes(pve.memUsedBytes)} / ${formatBytes(pve.memTotalBytes)} RAM</div>
-            </div>
-            ${bannerHtml}
-            <div class="nodes-grid">${cardsHtml}</div>
-          `;
+          vp.innerHTML = bannerHtml + `<div class="storage-grid">${cardsHtml}</div>`;
         }
 
         function renderStats() {
           const c = clusterState.cluster || {};
           const v = clusterState.viewer || {};
+          const pve = clusterState.proxmox || {};
+
           if (c.kubernetesVersion) document.getElementById("k8sVersionChip").textContent = c.kubernetesVersion;
           if (v.zone && v.ip) document.getElementById("perimeterText").textContent = `${v.zone} · ${v.ip}`;
 
           const wanBadge = document.getElementById("wanBadge");
           if (c.publicWanIp) {
-            wanBadge.style.display = "inline-flex";
-            document.getElementById("wanText").textContent = `WAN ${c.publicWanIp}`;
+            wanBadge.style.display = "flex";
+            document.getElementById("wanText").textContent = c.publicWanIp;
             wanBadge.onclick = () => copyText(c.publicWanIp, `Public WAN IP (${c.publicWanIp})`);
           }
 
           document.getElementById("statServices").textContent =
             c.exposedTotal != null ? `${c.exposedOnline} / ${c.exposedTotal}` : "--";
           document.getElementById("statServicesSub").textContent =
-            c.internalTotal != null ? `Online · +${c.internalTotal} internal endpoints` : "MetalLB & Ingress";
+            c.internalTotal != null ? `Online · +${c.internalTotal} internal` : "MetalLB & Split DNS";
+
+          document.getElementById("statProxmox").textContent =
+            pve.hostsTotal != null ? `${pve.hostsOnline}/${pve.hostsTotal} · ${pve.runningVms || 0} VMs` : "--";
+          document.getElementById("statProxmoxSub").textContent =
+            pve.cpuPercentAvg != null
+              ? `CPU ${pve.cpuPercentAvg}% · RAM ${pve.memPercent ?? "--"}%`
+              : "Physical Hypervisors";
 
           document.getElementById("statCompute").textContent =
-            c.cpuPercentAvg != null && c.memPercent != null
-              ? `${c.cpuPercentAvg}% · ${c.memPercent}%`
-              : "--";
+            c.cpuPercentAvg != null && c.memPercent != null ? `${c.cpuPercentAvg}% · ${c.memPercent}%` : "--";
           document.getElementById("statComputeSub").textContent =
-            c.memTotalBytes
-              ? `CPU (${c.cpuCoresTotal}c) · RAM (${formatBytes(c.memUsedBytes)} / ${formatBytes(c.memTotalBytes)})`
+            c.nodesTotal != null
+              ? `${c.nodesReady}/${c.nodesTotal} nodes · ${c.podsRunning || 0} pods`
               : "Cluster CPU & Memory";
-
-          document.getElementById("statNodes").textContent =
-            c.nodesTotal != null ? `${c.nodesReady}/${c.nodesTotal} · ${c.podsRunning}p` : "--";
-          document.getElementById("statNodesSub").textContent =
-            `${c.nodesReady || 0} Nodes Ready · ${c.podsRunning || 0} Running Pods`;
 
           document.getElementById("statStorage").textContent =
             c.pvcUsedBytes != null ? formatBytes(c.pvcUsedBytes) : "--";
           document.getElementById("statStorageSub").textContent =
             c.pvcCount != null
-              ? `Used across ${c.pvcCount} PVCs (${formatBytes(c.pvcAllocatedBytes)} alloc)`
-              : "Persistent Volumes";
+              ? `${c.pvcCount} PVCs · ${formatBytes(c.pvcAllocatedBytes)} alloc`
+              : "NFS Persistent Volumes";
         }
 
         function renderActiveViewport() {
           if (activeTab === "services") renderServiceTab(false);
-          else if (activeTab === "internal") renderServiceTab(true);
-          else if (activeTab === "storage") renderStorageTab();
-          else if (activeTab === "nodes") renderNodesTab();
           else if (activeTab === "proxmox") renderProxmoxTab();
+          else if (activeTab === "nodes") renderNodesTab();
+          else if (activeTab === "storage") renderStorageTab();
+          else if (activeTab === "internal") renderServiceTab(true);
         }
 
         function renderAll() {
           renderStats();
-          renderMainTabs();
-          renderSubFilters();
+          renderSidebarNav();
+          renderViewHeader();
           renderActiveViewport();
         }
 
@@ -1381,7 +1727,7 @@ data:
             clusterState = await res.json();
             renderAll();
             const ts = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-            document.getElementById("lastSyncedText").textContent = `Live K8s + Prometheus sync · ${ts}`;
+            document.getElementById("lastSyncedText").textContent = `Synced ${ts}`;
           } catch (err) {
             document.getElementById("lastSyncedText").textContent = `Sync error: ${err.message}`;
           } finally {
@@ -1389,12 +1735,10 @@ data:
           }
         }
 
-        // Hero card tab shortcuts
         document.querySelectorAll("[data-jump-tab]").forEach((card) => {
           card.addEventListener("click", () => setActiveTab(card.dataset.jumpTab));
         });
 
-        // Theme
         const savedTheme = localStorage.getItem("homelab_theme") || "dark";
         document.documentElement.setAttribute("data-theme", savedTheme);
         document.getElementById("themeBtn").addEventListener("click", () => {
@@ -1404,11 +1748,10 @@ data:
           localStorage.setItem("homelab_theme", next);
         });
 
-        // Search & Keyboard Shortcuts (/, Ctrl+K, 1-4 tabs)
         const searchInput = document.getElementById("searchInput");
         searchInput.addEventListener("input", (e) => {
           searchQuery = e.target.value.trim();
-          renderMainTabs();
+          renderSidebarNav();
           renderActiveViewport();
         });
         searchInput.addEventListener("keydown", (e) => {
@@ -1416,7 +1759,7 @@ data:
             searchInput.value = "";
             searchQuery = "";
             searchInput.blur();
-            renderMainTabs();
+            renderSidebarNav();
             renderActiveViewport();
           } else if (e.key === "Enter") {
             const firstLink = document.querySelector("#tabViewport a.btn-primary");
@@ -1431,10 +1774,10 @@ data:
             searchInput.focus();
           } else if (!e.ctrlKey && !e.metaKey && !e.altKey) {
             if (e.key === "1") setActiveTab("services");
-            else if (e.key === "2") setActiveTab("internal");
-            else if (e.key === "3") setActiveTab("storage");
-            else if (e.key === "4") setActiveTab("nodes");
-            else if (e.key === "5") setActiveTab("proxmox");
+            else if (e.key === "2") setActiveTab("proxmox");
+            else if (e.key === "3") setActiveTab("nodes");
+            else if (e.key === "4") setActiveTab("storage");
+            else if (e.key === "5") setActiveTab("internal");
           }
         });
 
