@@ -48,6 +48,11 @@ spec:
           limits:
             cpu: 500m
             memory: 512Mi
+        startupProbe:
+          tcpSocket:
+            port: 53
+          periodSeconds: 10
+          failureThreshold: 30
         readinessProbe:
           tcpSocket:
             port: 53
