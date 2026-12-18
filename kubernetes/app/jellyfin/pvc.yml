@@ -1,16 +1,20 @@
+# Jellyfin config/metadata volume on the SSD-backed NFS export on node1
+# (StorageClass nfs-ssd). Previously "jellyfin-pvc" on the node4 NFS pool;
+# see kubernetes/migrations/config-to-ssd/README.md for the data migration.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: jellyfin-pvc
+  name: jellyfin-config
   namespace: default
 spec:
-  storageClassName: nfs-client
+  storageClassName: nfs-ssd
   accessModes:
     - ReadWriteOnce
   resources:
     requests:
       storage: 200Gi
 ---
+# Media library stays on the node4 NFS pool.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:

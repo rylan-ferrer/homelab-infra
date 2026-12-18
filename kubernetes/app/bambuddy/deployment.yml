@@ -51,7 +51,7 @@ spec:
       volumes:
         - name: bambuddy-pvc              
           persistentVolumeClaim:
-            claimName: bambuddy-pvc
+            claimName: bambuddy-config
 
 ---
 # Deployment for the Bambu Studio sidecar (server-side slicing for BambuBuddy)
@@ -106,4 +106,4 @@ spec:
       volumes:
         - name: bambustudio-pvc
           persistentVolumeClaim:
-            claimName: bambustudio-pvc
+            claimName: bambustudio-config

@@ -80,7 +80,7 @@ spec:
       volumes:
         - name: config
           persistentVolumeClaim:
-            claimName: prowlarr-pvc
+            claimName: prowlarr-config
         - name: tmp
           emptyDir:
             sizeLimit: 512Mi

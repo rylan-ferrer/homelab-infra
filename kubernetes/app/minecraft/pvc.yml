@@ -1,12 +1,15 @@
+# Config/state volume on the SSD-backed NFS export on node1 (StorageClass nfs-ssd).
+# Previously "minecraft-data-pvc" on the node4 NFS pool (nfs-client); see
+# kubernetes/migrations/config-to-ssd/README.md for the data migration.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: minecraft-data-pvc
+  name: minecraft-data
   namespace: minecraft
 spec:
+  storageClassName: nfs-ssd
   accessModes:
     - ReadWriteOnce
-  storageClassName: nfs-client # matches your dynamic NFS provisioner
   resources:
     requests:
       storage: 20Gi

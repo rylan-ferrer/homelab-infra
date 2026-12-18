@@ -1,0 +1,343 @@
+# ONE-OFF data migration: copies each app's config volume from the old node4
+# NFS PVC (StorageClass nfs-client / static adguard PV) to the new node1 SSD
+# PVC (StorageClass nfs-ssd). NOT part of any kustomization - run it manually
+# by following README.md in this directory, with the apps scaled to 0.
+#
+# Runs as uid/gid 1000 (the user every app runs as) rather than root: the node4
+# export squashes root, so root cannot read the apps' private (0600) files.
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: config-to-ssd
+  namespace: media
+  labels:
+    app.kubernetes.io/name: config-to-ssd-migration
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: config-to-ssd-migration
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        runAsNonRoot: true
+      containers:
+        - name: rsync
+          image: instrumentisto/rsync-ssh:alpine3.20
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -u
+              status=0
+              for d in /migrate/*; do
+                name="$(basename "$d")"
+                echo "=== ${name}: copying old (node4 HDD NFS) -> new (node1 SSD NFS) as uid $(id -u)"
+                rsync -rltpH --no-owner --no-group --delete --info=stats1 "$d/old/" "$d/new/" || { echo "!!! ${name}: rsync failed"; status=1; continue; }
+                # Verification pass: a second dry-run must report zero differences.
+                changes="$(rsync -rltpHn --no-owner --no-group --delete --itemize-changes "$d/old/" "$d/new/" | wc -l)"
+                if [ "$changes" -ne 0 ]; then
+                  echo "!!! ${name}: ${changes} differences remain after copy"; status=1
+                else
+                  echo "=== ${name}: verified ($(du -sh "$d/new" | cut -f1))"
+                fi
+              done
+              exit "$status"
+          volumeMounts:
+            - name: seerr-old
+              mountPath: /migrate/seerr/old
+              readOnly: true
+            - name: seerr-new
+              mountPath: /migrate/seerr/new
+            - name: radarr-old
+              mountPath: /migrate/radarr/old
+              readOnly: true
+            - name: radarr-new
+              mountPath: /migrate/radarr/new
+            - name: sonarr-old
+              mountPath: /migrate/sonarr/old
+              readOnly: true
+            - name: sonarr-new
+              mountPath: /migrate/sonarr/new
+            - name: prowlarr-old
+              mountPath: /migrate/prowlarr/old
+              readOnly: true
+            - name: prowlarr-new
+              mountPath: /migrate/prowlarr/new
+            - name: qbittorrent-old
+              mountPath: /migrate/qbittorrent/old
+              readOnly: true
+            - name: qbittorrent-new
+              mountPath: /migrate/qbittorrent/new
+            - name: bazarr-old
+              mountPath: /migrate/bazarr/old
+              readOnly: true
+            - name: bazarr-new
+              mountPath: /migrate/bazarr/new
+      volumes:
+        - name: seerr-old
+          persistentVolumeClaim:
+            claimName: seerr-pvc
+            readOnly: true
+        - name: seerr-new
+          persistentVolumeClaim:
+            claimName: seerr-config
+        - name: radarr-old
+          persistentVolumeClaim:
+            claimName: radarr-pvc
+            readOnly: true
+        - name: radarr-new
+          persistentVolumeClaim:
+            claimName: radarr-config
+        - name: sonarr-old
+          persistentVolumeClaim:
+            claimName: sonarr-pvc
+            readOnly: true
+        - name: sonarr-new
+          persistentVolumeClaim:
+            claimName: sonarr-config
+        - name: prowlarr-old
+          persistentVolumeClaim:
+            claimName: prowlarr-pvc
+            readOnly: true
+        - name: prowlarr-new
+          persistentVolumeClaim:
+            claimName: prowlarr-config
+        - name: qbittorrent-old
+          persistentVolumeClaim:
+            claimName: qbittorrent-pvc
+            readOnly: true
+        - name: qbittorrent-new
+          persistentVolumeClaim:
+            claimName: qbittorrent-config
+        - name: bazarr-old
+          persistentVolumeClaim:
+            claimName: bazarr-pvc
+            readOnly: true
+        - name: bazarr-new
+          persistentVolumeClaim:
+            claimName: bazarr-config
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: config-to-ssd
+  namespace: default
+  labels:
+    app.kubernetes.io/name: config-to-ssd-migration
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: config-to-ssd-migration
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        runAsNonRoot: true
+      containers:
+        - name: rsync
+          image: instrumentisto/rsync-ssh:alpine3.20
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -u
+              status=0
+              for d in /migrate/*; do
+                name="$(basename "$d")"
+                echo "=== ${name}: copying old (node4 HDD NFS) -> new (node1 SSD NFS) as uid $(id -u)"
+                rsync -rltpH --no-owner --no-group --delete --info=stats1 "$d/old/" "$d/new/" || { echo "!!! ${name}: rsync failed"; status=1; continue; }
+                # Verification pass: a second dry-run must report zero differences.
+                changes="$(rsync -rltpHn --no-owner --no-group --delete --itemize-changes "$d/old/" "$d/new/" | wc -l)"
+                if [ "$changes" -ne 0 ]; then
+                  echo "!!! ${name}: ${changes} differences remain after copy"; status=1
+                else
+                  echo "=== ${name}: verified ($(du -sh "$d/new" | cut -f1))"
+                fi
+              done
+              exit "$status"
+          volumeMounts:
+            - name: jellyfin-old
+              mountPath: /migrate/jellyfin/old
+              readOnly: true
+            - name: jellyfin-new
+              mountPath: /migrate/jellyfin/new
+            - name: homeassistant-old
+              mountPath: /migrate/homeassistant/old
+              readOnly: true
+            - name: homeassistant-new
+              mountPath: /migrate/homeassistant/new
+            - name: bambuddy-old
+              mountPath: /migrate/bambuddy/old
+              readOnly: true
+            - name: bambuddy-new
+              mountPath: /migrate/bambuddy/new
+            - name: bambustudio-old
+              mountPath: /migrate/bambustudio/old
+              readOnly: true
+            - name: bambustudio-new
+              mountPath: /migrate/bambustudio/new
+      volumes:
+        - name: jellyfin-old
+          persistentVolumeClaim:
+            claimName: jellyfin-pvc
+            readOnly: true
+        - name: jellyfin-new
+          persistentVolumeClaim:
+            claimName: jellyfin-config
+        - name: homeassistant-old
+          persistentVolumeClaim:
+            claimName: homeassistant-pvc
+            readOnly: true
+        - name: homeassistant-new
+          persistentVolumeClaim:
+            claimName: homeassistant-config
+        - name: bambuddy-old
+          persistentVolumeClaim:
+            claimName: bambuddy-pvc
+            readOnly: true
+        - name: bambuddy-new
+          persistentVolumeClaim:
+            claimName: bambuddy-config
+        - name: bambustudio-old
+          persistentVolumeClaim:
+            claimName: bambustudio-pvc
+            readOnly: true
+        - name: bambustudio-new
+          persistentVolumeClaim:
+            claimName: bambustudio-config
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: config-to-ssd
+  namespace: adguard-home
+  labels:
+    app.kubernetes.io/name: config-to-ssd-migration
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: config-to-ssd-migration
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        runAsNonRoot: true
+      containers:
+        - name: rsync
+          image: instrumentisto/rsync-ssh:alpine3.20
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -u
+              status=0
+              for d in /migrate/*; do
+                name="$(basename "$d")"
+                echo "=== ${name}: copying old (node4 HDD NFS) -> new (node1 SSD NFS) as uid $(id -u)"
+                rsync -rltpH --no-owner --no-group --delete --info=stats1 "$d/old/" "$d/new/" || { echo "!!! ${name}: rsync failed"; status=1; continue; }
+                # Verification pass: a second dry-run must report zero differences.
+                changes="$(rsync -rltpHn --no-owner --no-group --delete --itemize-changes "$d/old/" "$d/new/" | wc -l)"
+                if [ "$changes" -ne 0 ]; then
+                  echo "!!! ${name}: ${changes} differences remain after copy"; status=1
+                else
+                  echo "=== ${name}: verified ($(du -sh "$d/new" | cut -f1))"
+                fi
+              done
+              exit "$status"
+          volumeMounts:
+            - name: adguard-home-old
+              mountPath: /migrate/adguard-home/old
+              readOnly: true
+            - name: adguard-home-new
+              mountPath: /migrate/adguard-home/new
+      volumes:
+        - name: adguard-home-old
+          persistentVolumeClaim:
+            claimName: adguard-home-pvc
+            readOnly: true
+        - name: adguard-home-new
+          persistentVolumeClaim:
+            claimName: adguard-home-config
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: config-to-ssd
+  namespace: minecraft
+  labels:
+    app.kubernetes.io/name: config-to-ssd-migration
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: config-to-ssd-migration
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        runAsNonRoot: true
+      containers:
+        - name: rsync
+          image: instrumentisto/rsync-ssh:alpine3.20
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -u
+              status=0
+              for d in /migrate/*; do
+                name="$(basename "$d")"
+                echo "=== ${name}: copying old (node4 HDD NFS) -> new (node1 SSD NFS) as uid $(id -u)"
+                rsync -rltpH --no-owner --no-group --delete --info=stats1 "$d/old/" "$d/new/" || { echo "!!! ${name}: rsync failed"; status=1; continue; }
+                # Verification pass: a second dry-run must report zero differences.
+                changes="$(rsync -rltpHn --no-owner --no-group --delete --itemize-changes "$d/old/" "$d/new/" | wc -l)"
+                if [ "$changes" -ne 0 ]; then
+                  echo "!!! ${name}: ${changes} differences remain after copy"; status=1
+                else
+                  echo "=== ${name}: verified ($(du -sh "$d/new" | cut -f1))"
+                fi
+              done
+              exit "$status"
+          volumeMounts:
+            - name: minecraft-old
+              mountPath: /migrate/minecraft/old
+              readOnly: true
+            - name: minecraft-new
+              mountPath: /migrate/minecraft/new
+      volumes:
+        - name: minecraft-old
+          persistentVolumeClaim:
+            claimName: minecraft-data-pvc
+            readOnly: true
+        - name: minecraft-new
+          persistentVolumeClaim:
+            claimName: minecraft-data

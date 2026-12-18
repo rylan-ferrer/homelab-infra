@@ -84,7 +84,7 @@ spec:
       volumes:
         - name: config
           persistentVolumeClaim:
-            claimName: sonarr-pvc
+            claimName: sonarr-config
         - name: media
           persistentVolumeClaim:
             claimName: media-nfs-pvc

@@ -3,7 +3,6 @@ kind: Kustomization
 
 resources:
   - namespace.yml
-  - pv.yml
   - pvc.yml
   - deployment.yml
   - service.yml

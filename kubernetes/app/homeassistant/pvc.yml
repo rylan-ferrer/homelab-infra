@@ -1,10 +1,13 @@
+# Config/state volume on the SSD-backed NFS export on node1 (StorageClass nfs-ssd).
+# Previously "homeassistant-pvc" on the node4 NFS pool (nfs-client); see
+# kubernetes/migrations/config-to-ssd/README.md for the data migration.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: homeassistant-pvc 
+  name: homeassistant-config
   namespace: default
 spec:
-  storageClassName: nfs-client
+  storageClassName: nfs-ssd
   accessModes:
     - ReadWriteOnce
   resources:

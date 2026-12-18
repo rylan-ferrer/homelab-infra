@@ -1,13 +1,15 @@
+# Config/state volume on the SSD-backed NFS export on node1 (StorageClass nfs-ssd).
+# Previously "adguard-home-pvc (static PV adguard-home-pv)" on the node4 NFS pool (nfs-client); see
+# kubernetes/migrations/config-to-ssd/README.md for the data migration.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: adguard-home-pvc
+  name: adguard-home-config
   namespace: adguard-home
 spec:
+  storageClassName: nfs-ssd
   accessModes:
-    - ReadWriteMany
-  storageClassName: k8s-apps
-  volumeName: adguard-home-pv
+    - ReadWriteOnce
   resources:
     requests:
       storage: 5Gi

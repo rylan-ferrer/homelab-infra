@@ -72,4 +72,4 @@ spec:
       volumes:
         - name: adguard-home-storage
           persistentVolumeClaim:
-            claimName: adguard-home-pvc
+            claimName: adguard-home-config

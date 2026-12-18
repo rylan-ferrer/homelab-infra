@@ -15,7 +15,7 @@ flowchart TD
     classDef app fill:#4a5568,stroke:#718096,stroke-width:1px,color:#fff;
 
     subgraph Layer1 ["1. Bare Metal & Hypervisor (LAN / Tailscale Only)"]
-        PVE["Proxmox VE Cluster (node1–node4)<br><small>setup-scripts/ · HA Tailscale Subnet Routers (node1 &amp; node2) · NFS NAS (node4)</small>"]:::hypervisor
+        PVE["Proxmox VE Cluster (node1–node4)<br><small>setup-scripts/ · HA Tailscale Subnet Routers (node1 &amp; node2) · NFS NAS (node4) · SSD config NFS (node1)</small>"]:::hypervisor
     end
 
     subgraph Layer2 ["2. Provisioning & Configuration (IaC)"]
@@ -28,7 +28,7 @@ flowchart TD
         MLB["MetalLB<br><small>LoadBalancer Pool (.212–.253)</small>"]:::platform
         CERT["cert-manager<br><small>Let's Encrypt DNS-01</small>"]:::platform
         CF["cloudflared + NetworkPolicy<br><small>Public Tunnel (Proxmox &amp; LAN Blocked)</small>"]:::platform
-        NFS["nfs-provisioner<br><small>Dynamic PVC Storage</small>"]:::platform
+        NFS["nfs-provisioner + nfs-ssd-provisioner<br><small>Dynamic PVC Storage (media on node4 · app config on node1 SSD)</small>"]:::platform
         MON["Monitoring Stack<br><small>Prometheus · Grafana · PVE Exporter · Discord Alerts</small>"]:::platform
     end
 
@@ -82,8 +82,10 @@ flowchart TD
     end
 
     subgraph STORAGE_NET ["Storage Layer"]
-        NFS_SERVER["NFS Server / NAS (node4 · 192.168.0.202)"]:::storage
-        NFS_PROV["nfs-provisioner<br><small>Dynamic StorageClass</small>"]:::storage
+        NFS_SERVER["NFS Server / NAS (node4 · 192.168.0.202)<br><small>Media libraries</small>"]:::storage
+        NFS_PROV["nfs-provisioner<br><small>StorageClass nfs-client</small>"]:::storage
+        SSD_SERVER["SSD NFS Server (node1 · 192.168.0.203)<br><small>/srv/nfs/k8s-config · app config &amp; state</small>"]:::storage
+        SSD_PROV["nfs-ssd-provisioner<br><small>StorageClass nfs-ssd</small>"]:::storage
     end
 
     subgraph K8S_SERVICES ["Exposed Applications"]
@@ -115,6 +117,8 @@ flowchart TD
 
     K8S_SERVICES -.->|PVCs| NFS_PROV
     NFS_PROV <-->|NFS :2049| NFS_SERVER
+    K8S_SERVICES -.->|Config PVCs| SSD_PROV
+    SSD_PROV <-->|NFS :2049| SSD_SERVER
 ```
 
 ---
@@ -166,6 +170,10 @@ Join Tailscale:
   ```bash
   sudo tailscale up --authkey=<your-key> --ssh
   ```
+- On **`node1`**, create the SSD-backed NFS export for app config volumes (StorageClass `nfs-ssd`), carved from the SSD's ZFS or LVM-thin pool:
+  ```bash
+  sudo SSD_POOL=<zfs-pool | vg/thinpool> SIZE=40G ./setup-scripts/nfs-ssd-config-export.sh
+  ```
 
 ### 2. Provision VMs & Tailscale Networking with Terraform
 1. **Provision K3s control-plane & worker VMs** (auto-generates `configuration/ansible/inventory/hosts.yml`):
@@ -192,7 +200,7 @@ ansible-playbook -i inventory/hosts.yml playbooks/k3s-install.yml --ask-vault-pa
 # 2. Deploy kube-prometheus-stack (Prometheus, Alertmanager, Grafana) & Proxmox VE Exporter
 ansible-playbook -i inventory/hosts.yml playbooks/monitoring.yml --ask-vault-pass
 
-# 3. Deploy NFS provisioner, AdGuard Home (+ all LAN/Tailscale DNS rewrites), Nexus Dashboard, & all apps
+# 3. Deploy NFS provisioners (node4 media + node1 SSD config), AdGuard Home (+ all LAN/Tailscale DNS rewrites), Nexus Dashboard, & all apps
 ansible-playbook -i inventory/hosts.yml playbooks/apps-and-dns.yml
 ```
 
@@ -200,8 +208,8 @@ ansible-playbook -i inventory/hosts.yml playbooks/apps-and-dns.yml
 
 ## Repository Layout
 
-- `setup-scripts/` — Bare-metal Proxmox host bootstrap (`proxmox-node-setup.sh`) and CPU thermal UI patch (`pve-cpu-temp.sh`).
+- `setup-scripts/` — Bare-metal Proxmox host bootstrap (`proxmox-node-setup.sh`), node1 SSD config NFS export (`nfs-ssd-config-export.sh`), and CPU thermal UI patch (`pve-cpu-temp.sh`).
 - `infrastructure/terraform/` — Proxmox VM templates, HA K3s control-plane & worker VM definitions, plus `infrastructure/terraform/tailscale/` for Tailscale Split DNS & subnet routing.
 - `configuration/ansible/` — Playbooks for K3s installation (`k3s-install.yml`), observability (`monitoring.yml`), and full app + AdGuard DNS rewrite deployment (`apps-and-dns.yml`).
-- `kubernetes/core/` — Core platform manifests (`kube-vip`, `metallb`, `cert-manager`, `cloudflared`, `nfs-provisioner`, `pve-exporter`, `monitoring`, `antigravity`).
+- `kubernetes/core/` — Core platform manifests (`kube-vip`, `metallb`, `cert-manager`, `cloudflared`, `nfs-provisioner`, `nfs-ssd-provisioner`, `pve-exporter`, `monitoring`, `antigravity`).
 - `kubernetes/app/` — Application stacks (`adguard-home`, `homelab-dashboard`, `bambuddy`, `jellyfin`, `media-stack`, `homeassistant`, `minecraft`).

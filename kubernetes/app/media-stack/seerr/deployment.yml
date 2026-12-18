@@ -83,7 +83,7 @@ spec:
       volumes:
         - name: config
           persistentVolumeClaim:
-            claimName: seerr-pvc
+            claimName: seerr-config
         - name: next-cache
           emptyDir:
             sizeLimit: 256Mi

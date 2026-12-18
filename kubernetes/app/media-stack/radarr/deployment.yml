@@ -84,7 +84,7 @@ spec:
       volumes:
         - name: config
           persistentVolumeClaim:
-            claimName: radarr-pvc
+            claimName: radarr-config
         - name: media
           persistentVolumeClaim:
             claimName: media-nfs-pvc

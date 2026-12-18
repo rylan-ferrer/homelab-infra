@@ -1,27 +1,29 @@
+# Config/state volumes on the SSD-backed NFS export on node1 (StorageClass
+# nfs-ssd). Previously "bambuddy-pvc" / "bambustudio-pvc" on the node4 NFS
+# pool; see kubernetes/migrations/config-to-ssd/README.md for the migration.
 ---
-#PVC for BamBuddy
+# PVC for BamBuddy
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: bambuddy-pvc 
+  name: bambuddy-config
   namespace: default
 spec:
-  storageClassName: nfs-client
+  storageClassName: nfs-ssd
   accessModes:
     - ReadWriteOnce
   resources:
     requests:
-      storage:  15Gi
-
+      storage: 15Gi
 ---
 # PVC for Bambu Studio
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: bambustudio-pvc
+  name: bambustudio-config
   namespace: default
 spec:
-  storageClassName: nfs-client
+  storageClassName: nfs-ssd
   accessModes:
     - ReadWriteOnce
   resources:

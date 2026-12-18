@@ -70,4 +70,4 @@ spec:
       volumes:
         - name: homeassistant-pvc              
           persistentVolumeClaim:
-            claimName: homeassistant-pvc
+            claimName: homeassistant-config

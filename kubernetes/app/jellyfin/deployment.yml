@@ -15,6 +15,20 @@ spec:
       labels:
         app: jellyfin
     spec:
+      # Keep Jellyfin's 16Gi emptyDir /cache on the SSD-backed worker VMs
+      # (node1-node3, 50G disks) rather than HDD-backed k3s-worker-4 (node4)
+      # or the 20G control-plane nodes.
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: kubernetes.io/hostname
+                    operator: In
+                    values:
+                      - k3s-worker-1
+                      - k3s-worker-2
+                      - k3s-worker-3
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -75,13 +89,13 @@ spec:
       volumes:
         - name: jellyfin-pvc
           persistentVolumeClaim:
-            claimName: jellyfin-pvc
+            claimName: jellyfin-config
         - name: jellyfin-media
           persistentVolumeClaim:
             claimName: jellyfin-media-pvc
         - name: jellyfin-cache
           emptyDir:
-            sizeLimit: 4Gi
+            sizeLimit: 16Gi
         - name: jellyfin-tmp
           emptyDir:
             sizeLimit: 1Gi

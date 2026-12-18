@@ -162,7 +162,7 @@ spec:
       volumes:
         - name: config
           persistentVolumeClaim:
-            claimName: qbittorrent-pvc
+            claimName: qbittorrent-config
         - name: media
           persistentVolumeClaim:
             claimName: media-nfs-pvc

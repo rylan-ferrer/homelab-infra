@@ -47,6 +47,12 @@
       register: nfs_result
       changed_when: "'unchanged' not in nfs_result.stdout"
 
+    - name: Deploy SSD-backed NFS provisioner for app config volumes (node1)
+      ansible.builtin.shell:
+        cmd: k3s kubectl apply -f "{{ remote_manifest_dir }}/core/nfs-ssd-provisioner/nfs-ssd-provisioner.yml"
+      register: nfs_ssd_result
+      changed_when: "'unchanged' not in nfs_ssd_result.stdout"
+
     - name: Enforce Cloudflare Tunnel egress NetworkPolicy (blocks Proxmox & non-MetalLB LAN)
       ansible.builtin.shell:
         cmd: k3s kubectl apply -k "{{ remote_manifest_dir }}/core/cloudflared"

@@ -76,7 +76,7 @@ spec:
       volumes:
         - name: config
           persistentVolumeClaim:
-            claimName: bazarr-pvc
+            claimName: bazarr-config
         - name: media
           persistentVolumeClaim:
             claimName: media-nfs-pvc
