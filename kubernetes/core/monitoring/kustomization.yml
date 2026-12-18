@@ -5,3 +5,29 @@ resources:
   - discord-alertmanagerconfig.yml
   - discord-prometheusrule.yml
   - reboot-notify-cronjob.yml
+
+configMapGenerator:
+  - name: homelab-dashboard-node-health
+    namespace: monitoring
+    files:
+      - dashboards/homelab-node-health.json
+    options:
+      labels:
+        grafana_dashboard: "1"
+      disableNameSuffixHash: true
+  - name: homelab-dashboard-namespace-overview
+    namespace: monitoring
+    files:
+      - dashboards/homelab-namespace-overview.json
+    options:
+      labels:
+        grafana_dashboard: "1"
+      disableNameSuffixHash: true
+  - name: homelab-dashboard-pod-deep-dive
+    namespace: monitoring
+    files:
+      - dashboards/homelab-pod-deep-dive.json
+    options:
+      labels:
+        grafana_dashboard: "1"
+      disableNameSuffixHash: true
