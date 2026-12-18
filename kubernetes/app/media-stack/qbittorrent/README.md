@@ -36,8 +36,10 @@ kubectl rollout status deployment/qbittorrent-app -n media --timeout=180s
 2. Open `http://qbittorrent.internal` (`192.168.0.225`), log in as `admin`, and immediately set a permanent password under **Settings → Web UI**.
 3. Under **Settings → Web UI**, enable **Bypass authentication for clients on localhost** so Gluetun's `VPN_PORT_FORWARDING_UP_COMMAND` can automatically sync ProtonVPN's dynamic NAT-PMP port into qBittorrent on every reconnect.
 4. Under **Settings → Downloads**:
-   - **Default Save Path:** `/media/torrents/complete`
-   - **Keep incomplete torrents in:** `/media/torrents/incomplete`
+   - **Default Save Path:** `/staging/complete` (SSD staging volume on `node1`; `media-mover` pushes completed releases to `/media/torrents/complete` on the `node4` HDD once Jellyfin is idle)
+   - **Keep incomplete torrents in:** `/staging/incomplete`
+   - Categories: `movies` → `/staging/complete/movies`, `tv` → `/staging/complete/tv`
+   - **Queueing → Max active downloads:** `3` (keeps concurrent 4K downloads within the 100 GiB SSD staging pool)
 5. Under **Settings → Connection**:
    - Confirm **Network interface** is set to `tun0` (or `wg0` — Gluetun sets this automatically via `{{VPN_INTERFACE}}` once localhost bypass is enabled).
 

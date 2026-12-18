@@ -27,3 +27,33 @@ spec:
   resources:
     requests:
       storage: 600Gi
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: media-staging-pv
+spec:
+  capacity:
+    storage: 100Gi
+  volumeMode: Filesystem
+  accessModes:
+    - ReadWriteMany
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: media-staging
+  nfs:
+    server: 192.168.0.203
+    path: /srv/nfs/media-staging
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: media-staging-pvc
+  namespace: media
+spec:
+  storageClassName: media-staging
+  volumeName: media-staging-pv
+  accessModes:
+    - ReadWriteMany
+  resources:
+    requests:
+      storage: 100Gi

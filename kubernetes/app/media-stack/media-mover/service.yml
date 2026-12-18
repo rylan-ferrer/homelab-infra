@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: media-mover-svc
+  namespace: media
+  labels:
+    app: media-mover
+    app.kubernetes.io/part-of: media-stack
+spec:
+  type: ClusterIP
+  selector:
+    app: media-mover
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+      protocol: TCP

@@ -1,0 +1,694 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: media-mover-script
+  namespace: media
+  labels:
+    app: media-mover
+    app.kubernetes.io/part-of: media-stack
+data:
+  mover.py: |
+    #!/usr/bin/env python3
+    """
+    SSD-to-HDD Media Mover gated on Jellyfin idleness.
+
+    Monitors both:
+      1. Jellyfin /Sessions API (catches active and paused playback)
+      2. Prometheus jellyfin-app RX+TX throughput (catches streams, scans, NFS reads)
+
+    Once Jellyfin stays continuously idle for IDLE_COOLDOWN_SEC, moves completed
+    releases from STAGING_COMPLETE_DIR to MEDIA_COMPLETE_DIR using a resumable,
+    bandwidth-capped chunked copy via MEDIA_TMP_DIR (same NFS filesystem for
+    atomic final rename). Checks Jellyfin every CHECK_INTERVAL_SEC mid-file and
+    immediately pauses (keeping partial progress) if Jellyfin becomes active.
+    """
+    from datetime import datetime, timezone
+    from http.cookiejar import CookieJar
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    import json
+    import os
+    import shutil
+    import signal
+    import sys
+    import threading
+    import time
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+
+    # ---- Configuration ----
+    STAGING_COMPLETE_DIR = os.environ.get("STAGING_COMPLETE_DIR", "/staging/complete")
+    STAGING_ROOT = os.environ.get("STAGING_ROOT", "/staging")
+    MEDIA_COMPLETE_DIR = os.environ.get("MEDIA_COMPLETE_DIR", "/media/torrents/complete")
+    MEDIA_TMP_DIR = os.environ.get("MEDIA_TMP_DIR", "/media/torrents/.mover-tmp")
+    STATE_FILE = os.path.join(MEDIA_TMP_DIR, ".state.json")
+
+    JELLYFIN_URL = os.environ.get("JELLYFIN_URL", "http://jellyfin-svc.default.svc.cluster.local").rstrip("/")
+    JELLYFIN_API_KEY = os.environ.get("JELLYFIN_API_KEY", "").strip()
+    PROMETHEUS_URL = os.environ.get(
+        "PROMETHEUS_URL", "http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090"
+    ).rstrip("/")
+    JELLYFIN_IO_THRESHOLD_BPS = float(os.environ.get("JELLYFIN_IO_THRESHOLD_BPS", "262144"))
+
+    IDLE_COOLDOWN_SEC = int(os.environ.get("IDLE_COOLDOWN_SEC", "300"))
+    POLL_INTERVAL_SEC = int(os.environ.get("POLL_INTERVAL_SEC", "30"))
+    CHECK_INTERVAL_SEC = int(os.environ.get("CHECK_INTERVAL_SEC", "15"))
+    BW_LIMIT_BYTES_PER_SEC = float(os.environ.get("BW_LIMIT_MBPS", "30")) * 1024 * 1024
+    CHUNK_SIZE = 1024 * 1024  # 1 MiB
+    MIN_FILE_AGE_SEC = int(os.environ.get("MIN_FILE_AGE_SEC", "30"))
+    STALE_TMP_SEC = int(os.environ.get("STALE_TMP_SEC", str(24 * 3600)))
+
+    QBT_URL = os.environ.get("QBT_URL", "http://qbittorrent-svc.media.svc.cluster.local").rstrip("/")
+    QBT_USER = os.environ.get("QBT_USER", "")
+    QBT_PASSWORD = os.environ.get("QBT_PASSWORD", "")
+
+    RADARR_URL = os.environ.get("RADARR_URL", "http://radarr-svc.media.svc.cluster.local").rstrip("/")
+    RADARR_API_KEY = os.environ.get("RADARR_API_KEY", "").strip()
+    SONARR_URL = os.environ.get("SONARR_URL", "http://sonarr-svc.media.svc.cluster.local").rstrip("/")
+    SONARR_API_KEY = os.environ.get("SONARR_API_KEY", "").strip()
+
+    STATUS_PORT = int(os.environ.get("STATUS_PORT", "8080"))
+
+    ACTIVE_QBT_STATES = {
+        "downloading",
+        "metaDL",
+        "forcedDL",
+        "stalledDL",
+        "queuedDL",
+        "allocating",
+        "checkingDL",
+        "checkingUP",
+        "checkingResumeData",
+        "moving",
+    }
+
+    stop_event = threading.Event()
+    status_lock = threading.Lock()
+    status_data = {
+        "state": "starting",
+        "updated_at": None,
+        "jellyfin_idle": False,
+        "jellyfin_api_ok": False,
+        "jellyfin_active_sessions": None,
+        "prometheus_ok": False,
+        "jellyfin_rx_bps": None,
+        "jellyfin_tx_bps": None,
+        "qbt_ok": False,
+        "idle_seconds": 0,
+        "idle_cooldown_sec": IDLE_COOLDOWN_SEC,
+        "bw_limit_mbps": BW_LIMIT_BYTES_PER_SEC / (1024 * 1024),
+        "staging_used_pct": None,
+        "staging_free_gb": None,
+        "queued_items": [],
+        "current_transfer": None,
+        "last_moved": None,
+        "last_error": None,
+        "busy_reason": None,
+    }
+
+
+    def log(msg: str):
+        ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        print(f"[{ts}] {msg}", flush=True)
+
+
+    def update_status(**kwargs):
+        with status_lock:
+            status_data.update(kwargs)
+            status_data["updated_at"] = datetime.now(timezone.utc).isoformat()
+
+
+    def get_status() -> dict:
+        with status_lock:
+            return dict(status_data)
+
+
+    class StatusHandler(BaseHTTPRequestHandler):
+        def log_message(self, fmt, *args):
+            return
+
+        def _send_json(self, code: int, payload: dict):
+            body = json.dumps(payload, indent=2).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            if self.path == "/healthz":
+                self._send_json(200, {"ok": True})
+            elif self.path == "/status":
+                self._send_json(200, get_status())
+            else:
+                self._send_json(404, {"error": "not found"})
+
+
+    def start_http_server():
+        srv = ThreadingHTTPServer(("0.0.0.0", STATUS_PORT), StatusHandler)
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        log(f"Status HTTP server listening on :{STATUS_PORT} (/healthz, /status)")
+
+
+    def load_state() -> dict:
+        try:
+            with open(STATE_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                return data if isinstance(data, dict) else {}
+        except FileNotFoundError:
+            return {}
+        except Exception as exc:
+            log(f"Warning: could not read state file {STATE_FILE}: {exc}")
+            return {}
+
+
+    def save_state(state: dict):
+        os.makedirs(MEDIA_TMP_DIR, exist_ok=True)
+        tmp = STATE_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(state, f, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, STATE_FILE)
+
+
+    def update_staging_disk_stats():
+        try:
+            du = shutil.disk_usage(STAGING_ROOT)
+            used_pct = round((du.used / du.total) * 100.0, 1) if du.total > 0 else 0.0
+            free_gb = round(du.free / (1024 ** 3), 2)
+            update_status(staging_used_pct=used_pct, staging_free_gb=free_gb)
+        except Exception as exc:
+            log(f"Warning: disk_usage failed on {STAGING_ROOT}: {exc}")
+
+
+    def prom_scalar(expr: str) -> float:
+        qs = urllib.parse.urlencode({"query": expr})
+        url = f"{PROMETHEUS_URL}/api/v1/query?{qs}"
+        req = urllib.request.Request(url, headers={"Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=6) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+        if payload.get("status") != "success":
+            raise RuntimeError(f"Prometheus query failed: {payload}")
+        results = payload.get("data", {}).get("result", [])
+        if not results:
+            return 0.0
+        return float(results[0]["value"][1])
+
+
+    def check_jellyfin_idle():
+        """Return (is_idle: bool, reason: str)."""
+        api_ok = False
+        active_sessions = None
+        prom_ok = False
+        rx_bps = None
+        tx_bps = None
+        reasons = []
+
+        # 1. Jellyfin /Sessions API (active or paused playback)
+        if not JELLYFIN_API_KEY:
+            reasons.append("JELLYFIN_API_KEY not set")
+        else:
+            try:
+                req = urllib.request.Request(
+                    f"{JELLYFIN_URL}/Sessions",
+                    headers={"Authorization": f'MediaBrowser Token="{JELLYFIN_API_KEY}"', "Accept": "application/json"},
+                )
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    sessions = json.loads(resp.read().decode("utf-8"))
+                api_ok = True
+                playing = [s for s in sessions if s.get("NowPlayingItem")]
+                active_sessions = len(playing)
+                if active_sessions > 0:
+                    reasons.append(f"{active_sessions} active Jellyfin session(s)")
+            except Exception as exc:
+                reasons.append(f"Jellyfin API error: {exc}")
+
+        # 2. Prometheus Jellyfin pod network RX+TX (catches streams, scans, NFS reads)
+        try:
+            rx_bps = prom_scalar(
+                'sum(rate(container_network_receive_bytes_total{namespace="default",pod=~"jellyfin-app-.*",interface!="lo"}[2m])) or vector(0)'
+            )
+            tx_bps = prom_scalar(
+                'sum(rate(container_network_transmit_bytes_total{namespace="default",pod=~"jellyfin-app-.*",interface!="lo"}[2m])) or vector(0)'
+            )
+            prom_ok = True
+            total_bps = rx_bps + tx_bps
+            if total_bps > JELLYFIN_IO_THRESHOLD_BPS:
+                reasons.append(
+                    f"Jellyfin I/O {total_bps / 1024:.1f} KiB/s > {JELLYFIN_IO_THRESHOLD_BPS / 1024:.1f} KiB/s"
+                )
+        except Exception as exc:
+            reasons.append(f"Prometheus error: {exc}")
+
+        is_idle = api_ok and prom_ok and len(reasons) == 0
+        reason = "; ".join(reasons) if reasons else "idle"
+        update_status(
+            jellyfin_idle=is_idle,
+            jellyfin_api_ok=api_ok,
+            jellyfin_active_sessions=active_sessions,
+            prometheus_ok=prom_ok,
+            jellyfin_rx_bps=round(rx_bps, 1) if rx_bps is not None else None,
+            jellyfin_tx_bps=round(tx_bps, 1) if tx_bps is not None else None,
+            busy_reason=None if is_idle else reason,
+        )
+        return is_idle, reason
+
+
+    class QbtClient:
+        def __init__(self):
+            self.cj = CookieJar()
+            self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.cj))
+            self.logged_in = False
+
+        def login(self):
+            if not QBT_USER and not QBT_PASSWORD:
+                self.logged_in = True
+                return
+            data = urllib.parse.urlencode({"username": QBT_USER, "password": QBT_PASSWORD}).encode("utf-8")
+            req = urllib.request.Request(f"{QBT_URL}/api/v2/auth/login", data=data, method="POST")
+            with self.opener.open(req, timeout=8) as resp:
+                body = resp.read().decode("utf-8").strip()
+            if body != "Ok.":
+                raise RuntimeError(f"qBittorrent login failed: {body!r}")
+            self.logged_in = True
+
+        def get_torrents(self) -> list:
+            if not self.logged_in:
+                self.login()
+            req = urllib.request.Request(f"{QBT_URL}/api/v2/torrents/info")
+            try:
+                with self.opener.open(req, timeout=8) as resp:
+                    torrents = json.loads(resp.read().decode("utf-8"))
+                update_status(qbt_ok=True)
+                return torrents
+            except urllib.error.HTTPError as exc:
+                if exc.code == 403:
+                    self.logged_in = False
+                    self.login()
+                    with self.opener.open(req, timeout=8) as resp:
+                        torrents = json.loads(resp.read().decode("utf-8"))
+                    update_status(qbt_ok=True)
+                    return torrents
+                raise
+
+
+    def trigger_arr_scan(category: str, dest_path: str, torrent_hash: str):
+        if category == "movies" and RADARR_API_KEY:
+            url = f"{RADARR_URL}/api/v3/command"
+            api_key = RADARR_API_KEY
+            payload = {"name": "DownloadedMoviesScan", "path": dest_path, "importMode": "Move"}
+        elif category == "tv" and SONARR_API_KEY:
+            url = f"{SONARR_URL}/api/v3/command"
+            api_key = SONARR_API_KEY
+            payload = {"name": "DownloadedEpisodesScan", "path": dest_path, "importMode": "Move"}
+        else:
+            return
+        if torrent_hash:
+            payload["downloadClientId"] = torrent_hash.upper()
+        try:
+            body = json.dumps(payload).encode("utf-8")
+            req = urllib.request.Request(
+                url,
+                data=body,
+                headers={"X-Api-Key": api_key, "Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                log(f"Triggered {payload['name']} for {dest_path} (HTTP {resp.status})")
+        except Exception as exc:
+            log(f"Warning: Arr scan trigger failed for {dest_path}: {exc}")
+            update_status(last_error=f"Arr scan failed: {exc}")
+
+
+    def item_files_and_mtime(path: str):
+        """Return (files_list[(rel_path, full_path, size, mtime_ns)], max_mtime, min_mtime, total_bytes)."""
+        files = []
+        total = 0
+        max_mtime = 0.0
+        min_mtime = float("inf")
+        if os.path.isfile(path):
+            st = os.stat(path)
+            files.append((os.path.basename(path), path, st.st_size, st.st_mtime_ns))
+            return files, st.st_mtime, st.st_mtime, st.st_size
+        base = os.path.dirname(path)
+        for root, _, fnames in os.walk(path):
+            for fn in sorted(fnames):
+                full = os.path.join(root, fn)
+                st = os.stat(full)
+                rel = os.path.relpath(full, base)
+                files.append((rel, full, st.st_size, st.st_mtime_ns))
+                total += st.st_size
+                if st.st_mtime > max_mtime:
+                    max_mtime = st.st_mtime
+                if st.st_mtime < min_mtime:
+                    min_mtime = st.st_mtime
+        if min_mtime == float("inf"):
+            st = os.stat(path)
+            min_mtime = st.st_mtime
+            max_mtime = st.st_mtime
+        return files, max_mtime, min_mtime, total
+
+
+    def match_torrent(item_path: str, torrents: list):
+        norm_item = os.path.normpath(item_path)
+        for t in torrents:
+            cp = os.path.normpath(t.get("content_path") or "")
+            sp = os.path.normpath(os.path.join(t.get("save_path") or "", t.get("name") or ""))
+            if cp == norm_item or sp == norm_item:
+                return t
+        return None
+
+
+    def discover_candidates(qbt: QbtClient):
+        """Return list of candidate dicts sorted oldest-first."""
+        if not os.path.isdir(STAGING_COMPLETE_DIR):
+            return []
+        torrents = []
+        try:
+            torrents = qbt.get_torrents()
+        except Exception as exc:
+            log(f"Warning: qBittorrent query failed (will skip unverified items): {exc}")
+            update_status(qbt_ok=False, last_error=f"qBittorrent error: {exc}")
+            return []
+
+        now = time.time()
+        candidates = []
+        entries_to_scan = []
+
+        for cat in ("movies", "tv"):
+            cat_dir = os.path.join(STAGING_COMPLETE_DIR, cat)
+            if os.path.isdir(cat_dir):
+                for name in os.listdir(cat_dir):
+                    if name.startswith("."):
+                        continue
+                    entries_to_scan.append((cat, name, os.path.join(cat_dir, name)))
+
+        # Also pick up uncategorized top-level items directly in /staging/complete
+        for name in os.listdir(STAGING_COMPLETE_DIR):
+            if name in ("movies", "tv") or name.startswith("."):
+                continue
+            entries_to_scan.append(("", name, os.path.join(STAGING_COMPLETE_DIR, name)))
+
+        for cat, name, full_path in entries_to_scan:
+            try:
+                files, max_mtime, min_mtime, total_bytes = item_files_and_mtime(full_path)
+            except OSError as exc:
+                log(f"Warning: cannot stat {full_path}: {exc}")
+                continue
+            if total_bytes == 0 and not os.path.isfile(full_path):
+                continue
+            if now - max_mtime < MIN_FILE_AGE_SEC:
+                continue
+
+            tor = match_torrent(full_path, torrents)
+            torrent_hash = ""
+            if tor is not None:
+                prog = float(tor.get("progress", 0.0))
+                tstate = tor.get("state", "")
+                if prog < 1.0 or tstate in ACTIVE_QBT_STATES:
+                    continue
+                torrent_hash = tor.get("hash", "")
+
+            candidates.append(
+                {
+                    "category": cat,
+                    "name": name,
+                    "src_path": full_path,
+                    "files": files,
+                    "total_bytes": total_bytes,
+                    "min_mtime": min_mtime,
+                    "torrent_hash": torrent_hash,
+                }
+            )
+
+        candidates.sort(key=lambda c: c["min_mtime"])
+        return candidates
+
+
+    def cleanup_stale_tmp(state: dict):
+        if not os.path.isdir(MEDIA_TMP_DIR):
+            return
+        now = time.time()
+        changed = False
+        for key in list(state.keys()):
+            src_candidate = os.path.join(STAGING_COMPLETE_DIR, key)
+            tmp_candidate = os.path.join(MEDIA_TMP_DIR, key)
+            if not os.path.exists(src_candidate):
+                try:
+                    if os.path.exists(tmp_candidate) and (now - os.path.getmtime(tmp_candidate) > STALE_TMP_SEC):
+                        os.remove(tmp_candidate)
+                        log(f"Cleaned stale partial file: {tmp_candidate}")
+                    if not os.path.exists(tmp_candidate):
+                        del state[key]
+                        changed = True
+                except OSError:
+                    pass
+        if changed:
+            save_state(state)
+
+
+    def remove_path(path: str):
+        if os.path.isdir(path) and not os.path.islink(path):
+            shutil.rmtree(path)
+        elif os.path.exists(path):
+            os.remove(path)
+
+
+    def move_candidate(cand: dict, state: dict):
+        """
+        Copy cand into MEDIA_TMP_DIR with rate limiting & mid-file pre-emption.
+        Returns "moved", "preempted", or "skipped".
+        """
+        cat = cand["category"]
+        name = cand["name"]
+        src_path = cand["src_path"]
+        total_bytes = cand["total_bytes"]
+
+        tmp_base = os.path.join(MEDIA_TMP_DIR, cat) if cat else MEDIA_TMP_DIR
+        dst_base = os.path.join(MEDIA_COMPLETE_DIR, cat) if cat else MEDIA_COMPLETE_DIR
+        tmp_item_path = os.path.join(tmp_base, name)
+        dst_item_path = os.path.join(dst_base, name)
+        os.makedirs(tmp_base, exist_ok=True)
+        os.makedirs(dst_base, exist_ok=True)
+
+        if os.path.exists(dst_item_path):
+            if os.path.isdir(dst_item_path) and not os.listdir(dst_item_path):
+                os.rmdir(dst_item_path)
+            else:
+                msg = f"Destination already exists, skipping to avoid clobbering: {dst_item_path}"
+                log(f"Warning: {msg}")
+                update_status(last_error=msg)
+                return "skipped"
+
+        # Calculate already-copied bytes for accurate progress reporting
+        done_before = 0
+        file_plan = []
+        for rel_path, src_file, src_size, src_mtime_ns in cand["files"]:
+            state_key = os.path.join(cat, rel_path) if cat else rel_path
+            tmp_file = os.path.join(tmp_base, rel_path)
+            resume_offset = 0
+            rec = state.get(state_key)
+            if (
+                os.path.isfile(tmp_file)
+                and rec
+                and rec.get("src_size") == src_size
+                and rec.get("src_mtime_ns") == src_mtime_ns
+            ):
+                cur_sz = os.path.getsize(tmp_file)
+                if 0 < cur_sz <= src_size:
+                    resume_offset = cur_sz
+            done_before += resume_offset
+            file_plan.append((state_key, rel_path, src_file, tmp_file, src_size, src_mtime_ns, resume_offset))
+
+        log(
+            f"Moving {cat + '/' if cat else ''}{name} "
+            f"({total_bytes / (1024 ** 3):.2f} GiB, resuming from {done_before / (1024 ** 2):.1f} MiB)"
+        )
+        bytes_done = done_before
+        session_bytes = 0
+        session_start = time.monotonic()
+        last_check = time.monotonic()
+
+        for state_key, rel_path, src_file, tmp_file, src_size, src_mtime_ns, resume_offset in file_plan:
+            if resume_offset == src_size and os.path.isfile(tmp_file):
+                continue
+
+            os.makedirs(os.path.dirname(tmp_file), exist_ok=True)
+            state[state_key] = {"src_size": src_size, "src_mtime_ns": src_mtime_ns}
+            save_state(state)
+
+            mode = "r+b" if resume_offset > 0 else "wb"
+            with open(src_file, "rb") as fsrc, open(tmp_file, mode) as fdst:
+                if resume_offset > 0:
+                    fsrc.seek(resume_offset)
+                    fdst.seek(resume_offset)
+                else:
+                    fdst.truncate(0)
+
+                while True:
+                    if stop_event.is_set():
+                        fdst.flush()
+                        os.fsync(fdst.fileno())
+                        log(f"SIGTERM received; paused {rel_path} at {bytes_done}/{total_bytes} bytes")
+                        return "preempted"
+
+                    now = time.monotonic()
+                    if now - last_check >= CHECK_INTERVAL_SEC:
+                        is_idle, reason = check_jellyfin_idle()
+                        last_check = now
+                        if not is_idle:
+                            fdst.flush()
+                            os.fsync(fdst.fileno())
+                            pct = (bytes_done / total_bytes * 100.0) if total_bytes else 100.0
+                            log(
+                                f"Pre-empting {name} at {pct:.1f}% "
+                                f"({bytes_done / (1024 ** 2):.1f}/{total_bytes / (1024 ** 2):.1f} MiB): {reason}"
+                            )
+                            return "preempted"
+
+                    buf = fsrc.read(CHUNK_SIZE)
+                    if not buf:
+                        break
+                    fdst.write(buf)
+                    n = len(buf)
+                    bytes_done += n
+                    session_bytes += n
+
+                    pct = round((bytes_done / total_bytes) * 100.0, 1) if total_bytes else 100.0
+                    update_status(
+                        state="moving",
+                        current_transfer={
+                            "name": f"{cat}/{name}" if cat else name,
+                            "file": rel_path,
+                            "bytes_done": bytes_done,
+                            "bytes_total": total_bytes,
+                            "pct": pct,
+                        },
+                    )
+
+                    if BW_LIMIT_BYTES_PER_SEC > 0:
+                        expected = session_bytes / BW_LIMIT_BYTES_PER_SEC
+                        elapsed = time.monotonic() - session_start
+                        sleep_for = expected - elapsed
+                        if sleep_for > 0:
+                            stop_event.wait(min(sleep_for, 0.5))
+
+                fdst.flush()
+                os.fsync(fdst.fileno())
+
+            actual_sz = os.path.getsize(tmp_file)
+            if actual_sz != src_size:
+                raise RuntimeError(f"Size mismatch for {rel_path}: expected {src_size}, got {actual_sz}")
+            os.utime(tmp_file, ns=(src_mtime_ns, src_mtime_ns))
+
+        # All files verified in MEDIA_TMP_DIR; atomic rename into MEDIA_COMPLETE_DIR
+        os.replace(tmp_item_path, dst_item_path)
+        log(f"Atomically moved to {dst_item_path}; removing SSD source {src_path}")
+        remove_path(src_path)
+
+        for state_key, *_ in file_plan:
+            state.pop(state_key, None)
+        save_state(state)
+
+        if cat in ("movies", "tv"):
+            trigger_arr_scan(cat, dst_item_path, cand.get("torrent_hash", ""))
+
+        update_status(
+            current_transfer=None,
+            last_moved={
+                "name": f"{cat}/{name}" if cat else name,
+                "dest": dst_item_path,
+                "bytes": total_bytes,
+                "at": datetime.now(timezone.utc).isoformat(),
+            },
+            last_error=None,
+        )
+        return "moved"
+
+
+    def handle_signal(signum, frame):
+        log(f"Received signal {signum}, shutting down gracefully...")
+        stop_event.set()
+
+
+    def main():
+        signal.signal(signal.SIGTERM, handle_signal)
+        signal.signal(signal.SIGINT, handle_signal)
+
+        start_http_server()
+        qbt = QbtClient()
+        idle_since = None
+        last_cleanup = 0.0
+
+        log(
+            f"media-mover started: {STAGING_COMPLETE_DIR} -> {MEDIA_COMPLETE_DIR} "
+            f"(bw={BW_LIMIT_BYTES_PER_SEC / (1024 * 1024):.0f} MiB/s, "
+            f"cooldown={IDLE_COOLDOWN_SEC}s, check={CHECK_INTERVAL_SEC}s, "
+            f"io_thresh={JELLYFIN_IO_THRESHOLD_BPS / 1024:.0f} KiB/s)"
+        )
+
+        while not stop_event.is_set():
+            try:
+                os.makedirs(MEDIA_COMPLETE_DIR, exist_ok=True)
+                os.makedirs(MEDIA_TMP_DIR, exist_ok=True)
+                state = load_state()
+
+                if time.monotonic() - last_cleanup > 3600:
+                    cleanup_stale_tmp(state)
+                    last_cleanup = time.monotonic()
+
+                update_staging_disk_stats()
+                candidates = discover_candidates(qbt)
+                update_status(
+                    queued_items=[
+                        {
+                            "name": f"{c['category']}/{c['name']}" if c["category"] else c["name"],
+                            "bytes": c["total_bytes"],
+                        }
+                        for c in candidates
+                    ]
+                )
+
+                is_idle, reason = check_jellyfin_idle()
+                now = time.monotonic()
+                if is_idle:
+                    if idle_since is None:
+                        idle_since = now
+                        log(f"Jellyfin is now idle; starting {IDLE_COOLDOWN_SEC}s cooldown.")
+                    idle_elapsed = int(now - idle_since)
+                else:
+                    if idle_since is not None:
+                        log(f"Jellyfin became busy ({reason}); resetting cooldown.")
+                    idle_since = None
+                    idle_elapsed = 0
+
+                update_status(idle_seconds=idle_elapsed)
+
+                if not candidates:
+                    update_status(state="idle" if is_idle else "waiting_jellyfin", current_transfer=None)
+                elif not is_idle:
+                    update_status(state="waiting_jellyfin", current_transfer=None)
+                elif idle_elapsed < IDLE_COOLDOWN_SEC:
+                    update_status(state="waiting_cooldown", current_transfer=None)
+                else:
+                    result = move_candidate(candidates[0], state)
+                    if result == "preempted":
+                        idle_since = None
+                        update_status(state="preempted", idle_seconds=0)
+                    elif result == "moved":
+                        update_staging_disk_stats()
+                        continue
+
+            except Exception as exc:
+                log(f"Error in mover loop: {exc}")
+                update_status(state="error", last_error=str(exc), current_transfer=None)
+
+            stop_event.wait(POLL_INTERVAL_SEC)
+
+        log("media-mover stopped cleanly.")
+
+
+    if __name__ == "__main__":
+        main()

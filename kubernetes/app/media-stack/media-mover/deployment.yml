@@ -1,0 +1,136 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: media-mover
+  namespace: media
+  labels:
+    app: media-mover
+    app.kubernetes.io/part-of: media-stack
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: media-mover
+  template:
+    metadata:
+      labels:
+        app: media-mover
+        app.kubernetes.io/part-of: media-stack
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mover
+          image: python:3.12.9-alpine3.21
+          imagePullPolicy: IfNotPresent
+          command:
+            - python3
+            - -B
+            - -u
+            - /app/mover.py
+          env:
+            - name: TZ
+              value: America/Los_Angeles
+            - name: STAGING_ROOT
+              value: /staging
+            - name: STAGING_COMPLETE_DIR
+              value: /staging/complete
+            - name: MEDIA_COMPLETE_DIR
+              value: /media/torrents/complete
+            - name: MEDIA_TMP_DIR
+              value: /media/torrents/.mover-tmp
+            - name: JELLYFIN_URL
+              value: http://jellyfin-svc.default.svc.cluster.local
+            - name: PROMETHEUS_URL
+              value: http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090
+            - name: JELLYFIN_IO_THRESHOLD_BPS
+              value: "262144"
+            - name: IDLE_COOLDOWN_SEC
+              value: "300"
+            - name: POLL_INTERVAL_SEC
+              value: "30"
+            - name: CHECK_INTERVAL_SEC
+              value: "15"
+            - name: BW_LIMIT_MBPS
+              value: "30"
+            - name: MIN_FILE_AGE_SEC
+              value: "30"
+            - name: QBT_URL
+              value: http://qbittorrent-svc.media.svc.cluster.local
+            - name: RADARR_URL
+              value: http://radarr-svc.media.svc.cluster.local
+            - name: SONARR_URL
+              value: http://sonarr-svc.media.svc.cluster.local
+            - name: STATUS_PORT
+              value: "8080"
+          envFrom:
+            # Created out-of-band (never committed to Git); see README.md
+            - secretRef:
+                name: media-mover-secrets
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          resources:
+            requests:
+              cpu: 25m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            timeoutSeconds: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: script
+              mountPath: /app
+              readOnly: true
+            - name: staging
+              mountPath: /staging
+            - name: media
+              mountPath: /media
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: script
+          configMap:
+            name: media-mover-script
+            defaultMode: 0444
+        - name: staging
+          persistentVolumeClaim:
+            claimName: media-staging-pvc
+        - name: media
+          persistentVolumeClaim:
+            claimName: media-nfs-pvc
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi

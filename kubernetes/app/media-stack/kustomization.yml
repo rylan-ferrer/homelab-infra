@@ -24,3 +24,6 @@ resources:
   - bazarr/service.yml
   - flaresolverr/deployment.yml
   - flaresolverr/service.yml
+  - media-mover/configmap.yml
+  - media-mover/deployment.yml
+  - media-mover/service.yml
