@@ -32,13 +32,16 @@ data:
     LISTEN_HOST = "0.0.0.0"
     LISTEN_PORT = int(os.environ.get("PORT", "8080"))
     STATIC_DIR = os.environ.get("STATIC_DIR", "/app/static")
-    NFS_INSPECT_ROOT = os.environ.get("NFS_INSPECT_ROOT", "/mnt/nfs-apps")
-    NFS_EXPORT_PREFIX = os.environ.get("NFS_EXPORT_PREFIX", "/srv/nfs/k8s-apps")
     NFS_MEDIA_INSPECT_ROOT = os.environ.get("NFS_MEDIA_INSPECT_ROOT", "/mnt/nfs-media")
     NFS_MEDIA_EXPORT_PREFIX = os.environ.get("NFS_MEDIA_EXPORT_PREFIX", "/srv/nfs/jellyfin-media")
+    NFS_SSD_CONFIG_ROOT = os.environ.get("NFS_SSD_CONFIG_ROOT", "/mnt/nfs-ssd-config")
+    NFS_SSD_CONFIG_PREFIX = os.environ.get("NFS_SSD_CONFIG_PREFIX", "/srv/nfs/k8s-config")
+    NFS_STAGING_ROOT = os.environ.get("NFS_STAGING_ROOT", "/mnt/nfs-media-staging")
+    NFS_STAGING_PREFIX = os.environ.get("NFS_STAGING_PREFIX", "/srv/nfs/media-staging")
     NFS_INSPECT_MOUNTS = [
-        (NFS_EXPORT_PREFIX.rstrip("/"), NFS_INSPECT_ROOT, "App Config NFS Pool"),
-        (NFS_MEDIA_EXPORT_PREFIX.rstrip("/"), NFS_MEDIA_INSPECT_ROOT, "Media Library NFS Pool"),
+        (NFS_MEDIA_EXPORT_PREFIX.rstrip("/"), NFS_MEDIA_INSPECT_ROOT, "Media Library NFS Pool (node4 HDD)", "192.168.0.202"),
+        (NFS_SSD_CONFIG_PREFIX.rstrip("/"), NFS_SSD_CONFIG_ROOT, "SSD App Config Pool (node1 SSD)", "192.168.0.203"),
+        (NFS_STAGING_PREFIX.rstrip("/"), NFS_STAGING_ROOT, "SSD Media Staging Pool (node1 SSD)", "192.168.0.203"),
     ]
     PROMETHEUS_URL = os.environ.get(
         "PROMETHEUS_URL",
@@ -53,6 +56,8 @@ data:
     DASHBOARD_SELF_PVCS = {
         ("homelab-dashboard", "homelab-dashboard-nfs-inspector-pvc"),
         ("homelab-dashboard", "homelab-dashboard-nfs-media-inspector-pvc"),
+        ("homelab-dashboard", "homelab-dashboard-nfs-ssd-config-inspector-pvc"),
+        ("homelab-dashboard", "homelab-dashboard-nfs-staging-inspector-pvc"),
     }
 
     PROXMOX_KNOWN_HOSTS = {
@@ -401,7 +406,7 @@ data:
     _CACHE_LOCK = threading.Lock()
     _CACHE_DATA = None
     _CACHE_TS = 0.0
-    CACHE_TTL_SECONDS = 8.0
+    CACHE_TTL_SECONDS = 3.0
 
     _WAN_LOCK = threading.Lock()
     _WAN_IP = None
@@ -410,7 +415,7 @@ data:
 
     _DIR_SIZE_LOCK = threading.Lock()
     _DIR_SIZE_CACHE: dict[str, tuple[float, int, bool]] = {}
-    DIR_SIZE_TTL_SECONDS = 60.0
+    DIR_SIZE_TTL_SECONDS = 20.0
 
 
     def parse_ip(raw_ip: str):
@@ -867,44 +872,44 @@ data:
         return total, partial
 
 
-    def get_cached_dir_usage(nfs_path: str, force: bool = False) -> tuple[int | None, bool]:
+    def get_cached_dir_usage(nfs_path: str, force: bool = False) -> tuple[int | None, bool, int | None]:
         if not nfs_path:
-            return None, False
+            return None, False, None
         norm_path = nfs_path.rstrip("/")
-        for export_prefix, inspect_root, _label in NFS_INSPECT_MOUNTS:
+        for export_prefix, inspect_root, _label, _server_ip in NFS_INSPECT_MOUNTS:
             if not export_prefix or not os.path.isdir(inspect_root):
                 continue
             if norm_path == export_prefix:
-                # Dedicated filesystem root export (e.g. /srv/nfs/jellyfin-media): use exact statvfs
+                # Dedicated filesystem root export (e.g. /srv/nfs/jellyfin-media, /srv/nfs/media-staging): exact statvfs
                 try:
                     st = os.statvfs(inspect_root)
                     total = st.f_frsize * st.f_blocks
                     free = st.f_frsize * st.f_bfree
                     if total <= 0:
-                        return None, False
-                    return max(0, total - free), False
+                        return None, False, None
+                    return max(0, total - free), False, total
                 except OSError:
-                    return None, False
+                    return None, False, None
             if norm_path.startswith(export_prefix + "/"):
                 rel = norm_path[len(export_prefix) :].lstrip("/")
                 local_dir = os.path.join(inspect_root, rel)
                 if not os.path.exists(local_dir):
-                    return None, False
+                    return None, False, None
                 now = time.monotonic()
                 with _DIR_SIZE_LOCK:
                     cached = _DIR_SIZE_CACHE.get(local_dir)
                     if not force and cached and (now - cached[0]) < DIR_SIZE_TTL_SECONDS:
-                        return cached[1], cached[2]
+                        return cached[1], cached[2], None
                 used_bytes, partial = walk_dir_bytes(local_dir)
                 with _DIR_SIZE_LOCK:
                     _DIR_SIZE_CACHE[local_dir] = (time.monotonic(), used_bytes, partial)
-                return used_bytes, partial
-        return None, False
+                return used_bytes, partial, None
+        return None, False, None
 
 
     def get_nfs_pools() -> list[dict]:
         pools = []
-        for export_prefix, inspect_root, label in NFS_INSPECT_MOUNTS:
+        for export_prefix, inspect_root, label, server_ip in NFS_INSPECT_MOUNTS:
             if not export_prefix or not os.path.isdir(inspect_root):
                 continue
             try:
@@ -918,7 +923,7 @@ data:
                 pools.append(
                     {
                         "label": label,
-                        "server": "192.168.0.202",
+                        "server": server_ip,
                         "exportPath": export_prefix,
                         "totalBytes": total,
                         "usedBytes": used,
@@ -1061,7 +1066,7 @@ data:
                 if pvc_ref and pvc_ref.get("claimName"):
                     pvc_key = f"{p_ns}/{pvc_ref['claimName']}"
                     pvc_to_pods.setdefault(pvc_key, []).append(
-                        {"name": p_name, "namespace": p_ns, "labels": p_labels, "phase": p_phase}
+                        {"name": p_name, "namespace": p_ns, "labels": p_labels, "phase": p_phase, "nodeName": node_name}
                     )
 
         endpoint_counts: dict[str, int] = {}
@@ -1454,6 +1459,7 @@ data:
                 }
             )
 
+        node_by_name = {n["name"]: n for n in nodes_summary}
         with ThreadPoolExecutor(max_workers=min(8, max(1, len(pvc_entries)))) as pool:
             size_futs = [
                 (entry, pool.submit(get_cached_dir_usage, entry["nfsPath"], force))
@@ -1461,7 +1467,9 @@ data:
             ]
             seen_nfs_totals: set[str] = set()
             for entry, fut in size_futs:
-                used_bytes, partial = fut.result()
+                used_bytes, partial, fs_total = fut.result()
+                if fs_total and fs_total > 0:
+                    entry["allocatedBytes"] = fs_total
                 alloc = entry["allocatedBytes"]
                 nfs_dedup_key = (entry.get("nfsPath") or "").rstrip("/") or entry["id"]
                 if nfs_dedup_key not in seen_nfs_totals:
@@ -1477,6 +1485,34 @@ data:
                 entry["usedBytes"] = used_bytes
                 entry["usedPartial"] = partial
                 entry["usedPercent"] = pct
+
+                # Attach live node root-disk telemetry for local-path volumes
+                if not entry.get("nfsPath") and entry.get("storageClass") == "local-path":
+                    pv_obj = pv_by_name.get(entry.get("volumeName", ""), {})
+                    local_node = ""
+                    req = ((pv_obj.get("spec") or {}).get("nodeAffinity") or {}).get("required") or {}
+                    for term in req.get("nodeSelectorTerms") or []:
+                        for expr in term.get("matchExpressions") or []:
+                            if expr.get("key") == "kubernetes.io/hostname" and expr.get("values"):
+                                local_node = expr["values"][0]
+                                break
+                        if local_node:
+                            break
+                    if not local_node:
+                        for mp in pvc_to_pods.get(entry["id"], []):
+                            if mp.get("nodeName"):
+                                local_node = mp["nodeName"]
+                                break
+                    if local_node and local_node in node_by_name:
+                        nd = node_by_name[local_node]
+                        nd_tot = nd.get("diskTotalBytes")
+                        nd_used = nd.get("diskUsedBytes")
+                        entry["localNode"] = local_node
+                        entry["nodeDiskTotalBytes"] = nd_tot
+                        entry["nodeDiskUsedBytes"] = nd_used
+                        entry["nodeDiskAvailBytes"] = max(0, nd_tot - nd_used) if (nd_tot and nd_used is not None) else None
+                        entry["nodeDiskPercent"] = nd.get("diskPercent")
+
                 storage_volumes.append(entry)
 
                 if entry["serviceId"] and entry["serviceId"] in svc_by_id:

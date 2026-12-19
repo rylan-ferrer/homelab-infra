@@ -1,7 +1,7 @@
 apiVersion: v1
 kind: PersistentVolume
 metadata:
-  name: homelab-dashboard-nfs-inspector-pv
+  name: homelab-dashboard-nfs-ssd-config-inspector-pv
   labels:
     app: homelab-dashboard
 spec:
@@ -11,15 +11,19 @@ spec:
     - ReadOnlyMany
   persistentVolumeReclaimPolicy: Retain
   storageClassName: ""
+  mountOptions:
+    - nfsvers=4.2
+    - hard
+    - noatime
   nfs:
-    server: 192.168.0.202
-    path: /srv/nfs/k8s-apps
+    server: 192.168.0.203
+    path: /srv/nfs/k8s-config
     readOnly: true
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: homelab-dashboard-nfs-inspector-pvc
+  name: homelab-dashboard-nfs-ssd-config-inspector-pvc
   namespace: homelab-dashboard
   labels:
     app: homelab-dashboard
@@ -27,7 +31,45 @@ spec:
   accessModes:
     - ReadOnlyMany
   storageClassName: ""
-  volumeName: homelab-dashboard-nfs-inspector-pv
+  volumeName: homelab-dashboard-nfs-ssd-config-inspector-pv
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: homelab-dashboard-nfs-staging-inspector-pv
+  labels:
+    app: homelab-dashboard
+spec:
+  capacity:
+    storage: 1Gi
+  accessModes:
+    - ReadOnlyMany
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  mountOptions:
+    - nfsvers=4.2
+    - hard
+    - noatime
+  nfs:
+    server: 192.168.0.203
+    path: /srv/nfs/media-staging
+    readOnly: true
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: homelab-dashboard-nfs-staging-inspector-pvc
+  namespace: homelab-dashboard
+  labels:
+    app: homelab-dashboard
+spec:
+  accessModes:
+    - ReadOnlyMany
+  storageClassName: ""
+  volumeName: homelab-dashboard-nfs-staging-inspector-pv
   resources:
     requests:
       storage: 1Gi

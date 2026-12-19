@@ -55,10 +55,14 @@ spec:
               value: "8080"
             - name: STATIC_DIR
               value: "/app/static"
-            - name: NFS_INSPECT_ROOT
-              value: "/mnt/nfs-apps"
-            - name: NFS_EXPORT_PREFIX
-              value: "/srv/nfs/k8s-apps"
+            - name: NFS_SSD_CONFIG_ROOT
+              value: "/mnt/nfs-ssd-config"
+            - name: NFS_SSD_CONFIG_PREFIX
+              value: "/srv/nfs/k8s-config"
+            - name: NFS_STAGING_ROOT
+              value: "/mnt/nfs-media-staging"
+            - name: NFS_STAGING_PREFIX
+              value: "/srv/nfs/media-staging"
             - name: NFS_MEDIA_INSPECT_ROOT
               value: "/mnt/nfs-media"
             - name: NFS_MEDIA_EXPORT_PREFIX
@@ -110,8 +114,11 @@ spec:
             - name: frontend-static
               mountPath: /app/static
               readOnly: true
-            - name: nfs-apps-readonly
-              mountPath: /mnt/nfs-apps
+            - name: nfs-ssd-config-readonly
+              mountPath: /mnt/nfs-ssd-config
+              readOnly: true
+            - name: nfs-staging-readonly
+              mountPath: /mnt/nfs-media-staging
               readOnly: true
             - name: nfs-media-readonly
               mountPath: /mnt/nfs-media
@@ -128,9 +135,13 @@ spec:
           configMap:
             name: homelab-dashboard-frontend
             defaultMode: 0444
-        - name: nfs-apps-readonly
+        - name: nfs-ssd-config-readonly
           persistentVolumeClaim:
-            claimName: homelab-dashboard-nfs-inspector-pvc
+            claimName: homelab-dashboard-nfs-ssd-config-inspector-pvc
+            readOnly: true
+        - name: nfs-staging-readonly
+          persistentVolumeClaim:
+            claimName: homelab-dashboard-nfs-staging-inspector-pvc
             readOnly: true
         - name: nfs-media-readonly
           persistentVolumeClaim:

@@ -1846,9 +1846,14 @@ data:
 
           const cardsHtml = vols.map((v) => {
             const iconSvg = ICONS[v.appIcon] || ICONS.cube;
-            const pct = v.usedPercent != null ? Math.min(100, Math.max(0.8, v.usedPercent)) : 0;
-            const usedText = v.usedBytes != null ? `${formatBytes(v.usedBytes)}${v.usedPartial ? "+" : ""}` : "N/A";
-            const pctText = v.usedPercent != null ? `${v.usedPercent}%` : v.phase;
+            const isLocal = v.usedBytes == null && Boolean(v.localNode);
+            const barLabel = isLocal
+              ? `Local SSD · ${v.localNode} (${formatBytes(v.nodeDiskAvailBytes)} node free)`
+              : `${v.usedBytes != null ? `${formatBytes(v.usedBytes)}${v.usedPartial ? "+" : ""}` : "N/A"} / ${formatBytes(v.allocatedBytes)} (${v.capacityDisplay})`;
+            const barPct = isLocal ? v.nodeDiskPercent : v.usedPercent;
+            const pctText = isLocal
+              ? (v.nodeDiskPercent != null ? `${v.nodeDiskPercent}% node` : v.phase)
+              : (v.usedPercent != null ? `${v.usedPercent}%` : v.phase);
 
             return `
               <div class="node-card">
@@ -1862,10 +1867,11 @@ data:
                   </div>
                   <span class="badge ${v.isMounted ? "online" : "standby"}"><span class="badge-dot"></span>${v.isMounted ? "Mounted" : "Unmounted"}</span>
                 </div>
-                ${renderMetricBar(`${usedText} / ${formatBytes(v.allocatedBytes)} (${v.capacityDisplay})`, pctText, v.usedPercent)}
+                ${renderMetricBar(barLabel, pctText, barPct)}
                 <div class="meta-row">
                   <span class="chip">ns/${escapeHtml(v.namespace)}</span>
                   ${v.storageClass ? `<span class="chip">${escapeHtml(v.storageClass)}</span>` : ""}
+                  ${v.localNode ? `<span class="chip">${escapeHtml(v.localNode)}</span>` : ""}
                   ${(v.accessModes || []).map((m) => `<span class="chip">${escapeHtml(m)}</span>`).join("")}
                 </div>
               </div>
@@ -2007,8 +2013,28 @@ data:
         document.getElementById("refreshBtn").addEventListener("click", () => fetchCluster(true));
         updateClock();
         setInterval(updateClock, 1000);
-        fetchCluster(false);
-        setInterval(() => fetchCluster(false), 15000);
+        let __pollTimer = null;
+        function scheduleNextPoll() {
+          clearTimeout(__pollTimer);
+          const mm = clusterState.mediaMover;
+          const fast = activeTab === "storage" || (mm && (mm.state === "moving" || mm.state === "waiting_cooldown"));
+          const intervalMs = fast ? 5000 : 15000;
+          const footer = document.getElementById("lastSyncedText");
+          if (footer && !footer.textContent.startsWith("Synced") && !footer.textContent.startsWith("Sync error")) {
+            footer.textContent = `Auto-syncing every ${intervalMs / 1000}s`;
+          }
+          __pollTimer = setTimeout(async () => {
+            await fetchCluster(false);
+            const mm2 = clusterState.mediaMover;
+            const fast2 = activeTab === "storage" || (mm2 && (mm2.state === "moving" || mm2.state === "waiting_cooldown"));
+            const f2 = document.getElementById("lastSyncedText");
+            if (f2 && f2.textContent.startsWith("Synced")) {
+              f2.textContent += ` · ${fast2 ? "5s" : "15s"} live`;
+            }
+            scheduleNextPoll();
+          }, intervalMs);
+        }
+        fetchCluster(false).then(scheduleNextPoll);
       </script>
     </body>
     </html>
