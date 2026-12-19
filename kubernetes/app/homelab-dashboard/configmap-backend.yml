@@ -44,6 +44,10 @@ data:
         "PROMETHEUS_URL",
         "http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090",
     )
+    MEDIA_MOVER_URL = os.environ.get(
+        "MEDIA_MOVER_URL",
+        "http://media-mover-svc.media.svc.cluster.local",
+    ).rstrip("/")
 
     DASHBOARD_SELF_SERVICES = {("homelab-dashboard", "homelab-dashboard-svc")}
     DASHBOARD_SELF_PVCS = {
@@ -326,6 +330,20 @@ data:
             "internal_tier": True,
             "port_forward": "kubectl port-forward -n media svc/gluetun-proxy-svc 8888:8888",
             "tags": ["ProtonVPN :8888", "ClusterIP"],
+        },
+        "media/media-mover-svc": {
+            "title": "Media Mover",
+            "subtitle": "SSD Staging → HDD Queue",
+            "description": "Jellyfin-aware mover that transfers completed downloads from node1 SSD staging to the node4 HDD pool when idle.",
+            "category": "media",
+            "icon": "cube",
+            "accent": "#10b981",
+            "order": 147,
+            "preferred_port": 80,
+            "scheme": "http",
+            "internal_tier": True,
+            "port_forward": "kubectl port-forward -n media svc/media-mover-svc 8080:80",
+            "tags": ["Staging Queue", "ClusterIP"],
         },
         "monitoring/pve-exporter": {
             "title": "Proxmox VE Exporter",
@@ -957,8 +975,37 @@ data:
         return all(labels.get(k) == v for k, v in selector.items())
 
 
+    def fetch_media_mover_status() -> dict:
+        try:
+            req = urllib.request.Request(
+                f"{MEDIA_MOVER_URL}/status",
+                headers={"Accept": "application/json"},
+            )
+            with urllib.request.urlopen(req, timeout=2.0) as resp:
+                payload = json.loads(resp.read().decode("utf-8"))
+            if isinstance(payload, dict):
+                result = dict(payload)
+                result["reachable"] = True
+                return result
+        except Exception as exc:
+            return {
+                "reachable": False,
+                "state": "unreachable",
+                "error": str(exc),
+                "queued_items": [],
+                "current_transfer": None,
+            }
+        return {
+            "reachable": False,
+            "state": "unreachable",
+            "error": "invalid response",
+            "queued_items": [],
+            "current_transfer": None,
+        }
+
+
     def build_cluster_snapshot(force: bool = False) -> dict:
-        with ThreadPoolExecutor(max_workers=10) as pool:
+        with ThreadPoolExecutor(max_workers=11) as pool:
             f_svcs = pool.submit(k8s_get, "/api/v1/services")
             f_eps = pool.submit(k8s_get, "/api/v1/endpoints")
             f_ings = pool.submit(k8s_get, "/apis/networking.k8s.io/v1/ingresses")
@@ -969,6 +1016,7 @@ data:
             f_prom = pool.submit(fetch_prometheus_node_metrics)
             f_pve = pool.submit(fetch_proxmox_telemetry)
             f_wan = pool.submit(get_public_wan_ip, force)
+            f_mover = pool.submit(fetch_media_mover_status)
 
             services_raw = f_svcs.result().get("items", [])
             endpoints_raw = f_eps.result().get("items", [])
@@ -980,6 +1028,7 @@ data:
             prom_nodes = f_prom.result()
             proxmox_data = f_pve.result()
             public_wan_ip = f_wan.result()
+            media_mover_data = f_mover.result()
 
         k8s_node_metrics = {}
         if not prom_nodes:
@@ -1507,6 +1556,7 @@ data:
             "storageVolumes": storage_volumes,
             "nodes": nodes_summary,
             "proxmox": proxmox_data,
+            "mediaMover": media_mover_data,
             "services": discovered,
         }
 
