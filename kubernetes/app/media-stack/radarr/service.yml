@@ -7,6 +7,7 @@ metadata:
     metallb.io/loadBalancerIPs: 192.168.0.222
 spec:
   type: LoadBalancer
+  externalTrafficPolicy: Local
   selector:
     app: radarr
   ports:

@@ -19,6 +19,8 @@ spec:
         app: seerr
         app.kubernetes.io/part-of: media-stack
     spec:
+      nodeSelector:
+        kubernetes.io/hostname: k3s-worker-2
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -43,7 +45,7 @@ spec:
               cpu: 100m
               memory: 256Mi
             limits:
-              cpu: 1000m
+              cpu: 2000m
               memory: 1Gi
           # Probes tolerate NFS latency spikes (SQLite config on NFS).
           startupProbe:
@@ -83,7 +85,7 @@ spec:
       volumes:
         - name: config
           persistentVolumeClaim:
-            claimName: seerr-config
+            claimName: seerr-config-local
         - name: next-cache
           emptyDir:
             sizeLimit: 256Mi

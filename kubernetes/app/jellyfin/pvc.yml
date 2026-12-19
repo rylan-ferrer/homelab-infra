@@ -1,10 +1,38 @@
-# Jellyfin config/metadata volume on the SSD-backed NFS export on node1
-# (StorageClass nfs-ssd). Previously "jellyfin-pvc" on the node4 NFS pool;
-# see kubernetes/migrations/config-to-ssd/README.md for the data migration.
+# Jellyfin config/metadata volume on local-path SSD on k3s-worker-2
+# (eliminates SQLite WAL/SHM locks over NFSv4.2). Previous "jellyfin-config"
+# PVC on nfs-ssd is left untouched in the cluster as a rollback safety net.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: jellyfin-config
+  name: jellyfin-config-local
+  namespace: default
+spec:
+  storageClassName: local-path
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 20Gi
+---
+# Persistent Jellyfin image/transcode-metadata cache on k3s-worker-2 local SSD.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: jellyfin-cache-local
+  namespace: default
+spec:
+  storageClassName: local-path
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 16Gi
+---
+# Automated daily SQLite + config backups stored on node1 SSD NFS.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: jellyfin-config-backups
   namespace: default
 spec:
   storageClassName: nfs-ssd
@@ -12,7 +40,7 @@ spec:
     - ReadWriteOnce
   resources:
     requests:
-      storage: 200Gi
+      storage: 5Gi
 ---
 # Media library stays on the node4 NFS pool.
 apiVersion: v1

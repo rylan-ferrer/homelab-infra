@@ -13,13 +13,21 @@ clone {
     enabled = true
   }
 
+  operating_system {
+    type = "l26"
+  }
+
   cpu {
-    cores = 4
+    cores = [4, 8, 4, 4][count.index]
+    type  = "host"
   }
 
   memory {
     dedicated = [10240, 10240, 10240, 14336][count.index]
+    floating  = 0
   }
+
+  scsi_hardware = "virtio-scsi-single"
 
 initialization {
     ip_config {

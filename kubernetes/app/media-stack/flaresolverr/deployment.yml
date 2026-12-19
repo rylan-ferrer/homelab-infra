@@ -17,6 +17,8 @@ spec:
         app: flaresolverr
         app.kubernetes.io/part-of: media-stack
     spec:
+      nodeSelector:
+        kubernetes.io/hostname: k3s-worker-2
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000

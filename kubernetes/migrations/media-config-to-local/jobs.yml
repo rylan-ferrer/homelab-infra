@@ -1,0 +1,237 @@
+# ONE-OFF data migration: copies each media/Jellyfin config volume from the
+# old nfs-ssd PVC (node1 NFSv4.2) to the new local-path SSD PVC on its pinned
+# worker node. NOT part of any kustomization.
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: media-config-to-local
+  namespace: default
+  labels:
+    app.kubernetes.io/name: media-config-to-local-migration
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: media-config-to-local-migration
+    spec:
+      restartPolicy: Never
+      nodeSelector:
+        kubernetes.io/hostname: k3s-worker-2
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        runAsNonRoot: true
+      containers:
+        - name: rsync
+          image: instrumentisto/rsync-ssh:alpine3.20
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -u
+              status=0
+              for d in /migrate/*; do
+                name="$(basename "$d")"
+                echo "=== ${name}: copying old (nfs-ssd) -> new (local-path) as uid $(id -u)"
+                rsync -rltHO --no-perms --no-owner --no-group --delete --info=stats1 "$d/old/" "$d/new/" || { echo "!!! ${name}: rsync failed"; status=1; continue; }
+                changes="$(rsync -rltHOn --no-perms --no-owner --no-group --delete --itemize-changes "$d/old/" "$d/new/" | wc -l)"
+                if [ "$changes" -ne 0 ]; then
+                  echo "!!! ${name}: ${changes} differences remain after copy"; status=1
+                else
+                  echo "=== ${name}: verified ($(du -sh "$d/new" | cut -f1))"
+                fi
+              done
+              exit "$status"
+          volumeMounts:
+            - name: jellyfin-old
+              mountPath: /migrate/jellyfin/old
+              readOnly: true
+            - name: jellyfin-new
+              mountPath: /migrate/jellyfin/new
+      volumes:
+        - name: jellyfin-old
+          persistentVolumeClaim:
+            claimName: jellyfin-config
+            readOnly: true
+        - name: jellyfin-new
+          persistentVolumeClaim:
+            claimName: jellyfin-config-local
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: media-config-to-local-w2
+  namespace: media
+  labels:
+    app.kubernetes.io/name: media-config-to-local-migration
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: media-config-to-local-migration
+    spec:
+      restartPolicy: Never
+      nodeSelector:
+        kubernetes.io/hostname: k3s-worker-2
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        runAsNonRoot: true
+      containers:
+        - name: rsync
+          image: instrumentisto/rsync-ssh:alpine3.20
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -u
+              status=0
+              for d in /migrate/*; do
+                name="$(basename "$d")"
+                echo "=== ${name}: copying old (nfs-ssd) -> new (local-path) as uid $(id -u)"
+                rsync -rltHO --no-perms --no-owner --no-group --delete --info=stats1 "$d/old/" "$d/new/" || { echo "!!! ${name}: rsync failed"; status=1; continue; }
+                changes="$(rsync -rltHOn --no-perms --no-owner --no-group --delete --itemize-changes "$d/old/" "$d/new/" | wc -l)"
+                if [ "$changes" -ne 0 ]; then
+                  echo "!!! ${name}: ${changes} differences remain after copy"; status=1
+                else
+                  echo "=== ${name}: verified ($(du -sh "$d/new" | cut -f1))"
+                fi
+              done
+              exit "$status"
+          volumeMounts:
+            - name: seerr-old
+              mountPath: /migrate/seerr/old
+              readOnly: true
+            - name: seerr-new
+              mountPath: /migrate/seerr/new
+            - name: radarr-old
+              mountPath: /migrate/radarr/old
+              readOnly: true
+            - name: radarr-new
+              mountPath: /migrate/radarr/new
+            - name: sonarr-old
+              mountPath: /migrate/sonarr/old
+              readOnly: true
+            - name: sonarr-new
+              mountPath: /migrate/sonarr/new
+            - name: prowlarr-old
+              mountPath: /migrate/prowlarr/old
+              readOnly: true
+            - name: prowlarr-new
+              mountPath: /migrate/prowlarr/new
+            - name: bazarr-old
+              mountPath: /migrate/bazarr/old
+              readOnly: true
+            - name: bazarr-new
+              mountPath: /migrate/bazarr/new
+      volumes:
+        - name: seerr-old
+          persistentVolumeClaim:
+            claimName: seerr-config
+            readOnly: true
+        - name: seerr-new
+          persistentVolumeClaim:
+            claimName: seerr-config-local
+        - name: radarr-old
+          persistentVolumeClaim:
+            claimName: radarr-config
+            readOnly: true
+        - name: radarr-new
+          persistentVolumeClaim:
+            claimName: radarr-config-local
+        - name: sonarr-old
+          persistentVolumeClaim:
+            claimName: sonarr-config
+            readOnly: true
+        - name: sonarr-new
+          persistentVolumeClaim:
+            claimName: sonarr-config-local
+        - name: prowlarr-old
+          persistentVolumeClaim:
+            claimName: prowlarr-config
+            readOnly: true
+        - name: prowlarr-new
+          persistentVolumeClaim:
+            claimName: prowlarr-config-local
+        - name: bazarr-old
+          persistentVolumeClaim:
+            claimName: bazarr-config
+            readOnly: true
+        - name: bazarr-new
+          persistentVolumeClaim:
+            claimName: bazarr-config-local
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: media-config-to-local-w1
+  namespace: media
+  labels:
+    app.kubernetes.io/name: media-config-to-local-migration
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: media-config-to-local-migration
+    spec:
+      restartPolicy: Never
+      nodeSelector:
+        kubernetes.io/hostname: k3s-worker-1
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        runAsNonRoot: true
+      containers:
+        - name: rsync
+          image: instrumentisto/rsync-ssh:alpine3.20
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -u
+              status=0
+              for d in /migrate/*; do
+                name="$(basename "$d")"
+                echo "=== ${name}: copying old (nfs-ssd) -> new (local-path) as uid $(id -u)"
+                rsync -rltHO --no-perms --no-owner --no-group --delete --info=stats1 "$d/old/" "$d/new/" || { echo "!!! ${name}: rsync failed"; status=1; continue; }
+                changes="$(rsync -rltHOn --no-perms --no-owner --no-group --delete --itemize-changes "$d/old/" "$d/new/" | wc -l)"
+                if [ "$changes" -ne 0 ]; then
+                  echo "!!! ${name}: ${changes} differences remain after copy"; status=1
+                else
+                  echo "=== ${name}: verified ($(du -sh "$d/new" | cut -f1))"
+                fi
+              done
+              exit "$status"
+          volumeMounts:
+            - name: qbittorrent-old
+              mountPath: /migrate/qbittorrent/old
+              readOnly: true
+            - name: qbittorrent-new
+              mountPath: /migrate/qbittorrent/new
+      volumes:
+        - name: qbittorrent-old
+          persistentVolumeClaim:
+            claimName: qbittorrent-config
+            readOnly: true
+        - name: qbittorrent-new
+          persistentVolumeClaim:
+            claimName: qbittorrent-config-local

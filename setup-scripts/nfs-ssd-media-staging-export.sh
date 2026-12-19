@@ -66,7 +66,7 @@ elif lvs "${SSD_POOL}" >/dev/null 2>&1; then
   fi
   mkdir -p "$EXPORT_PATH"
   if ! grep -qs " ${EXPORT_PATH} " /etc/fstab; then
-    echo "${LV_DEV} ${EXPORT_PATH} ext4 defaults,noatime,discard,nofail 0 2" >> /etc/fstab
+    echo "${LV_DEV} ${EXPORT_PATH} ext4 defaults,noatime,nofail 0 2" >> /etc/fstab
   fi
   systemctl daemon-reload
   mountpoint -q "$EXPORT_PATH" || mount "$EXPORT_PATH"
@@ -93,11 +93,12 @@ chmod 0775 \
 echo "----Exporting ${EXPORT_PATH} to K3s nodes----"
 EXPORT_LINE="${EXPORT_PATH}"
 for client in $NFS_CLIENTS; do
-  EXPORT_LINE+=" ${client}(rw,sync,no_subtree_check,no_root_squash)"
+  EXPORT_LINE+=" ${client}(rw,async,no_subtree_check,no_root_squash)"
 done
 mkdir -p /etc/exports.d
 echo "$EXPORT_LINE" > /etc/exports.d/media-staging.exports
 
+systemctl enable --now fstrim.timer
 systemctl enable --now nfs-server
 exportfs -ra
 exportfs -v | grep -F "$EXPORT_PATH"

@@ -1,13 +1,12 @@
-# Config/state volume on the SSD-backed NFS export on node1 (StorageClass nfs-ssd).
-# Previously "qbittorrent-pvc" on the node4 NFS pool (nfs-client); see
-# kubernetes/migrations/config-to-ssd/README.md for the data migration.
+# Config/state volume on local-path SSD on k3s-worker-1 (colocated with node1 staging).
+# Previous "qbittorrent-config" PVC on nfs-ssd is retained for rollback.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: qbittorrent-config
+  name: qbittorrent-config-local
   namespace: media
 spec:
-  storageClassName: nfs-ssd
+  storageClassName: local-path
   accessModes:
     - ReadWriteOnce
   resources:

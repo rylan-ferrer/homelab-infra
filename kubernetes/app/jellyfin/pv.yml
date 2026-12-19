@@ -10,6 +10,13 @@ spec:
     - ReadWriteMany
   persistentVolumeReclaimPolicy: Retain
   storageClassName: jellyfin-media
+  mountOptions:
+    - nfsvers=4.2
+    - hard
+    - noatime
+    - rsize=1048576
+    - wsize=1048576
+    - nconnect=4
   nfs:
     server: 192.168.0.202
     path: /srv/nfs/jellyfin-media

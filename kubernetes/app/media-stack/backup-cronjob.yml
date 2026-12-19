@@ -1,0 +1,209 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: media-config-backup-w2
+  namespace: media
+  labels:
+    app.kubernetes.io/part-of: media-stack
+spec:
+  schedule: "30 3 * * *"
+  timeZone: America/Los_Angeles
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app: media-config-backup-w2
+        spec:
+          restartPolicy: Never
+          nodeSelector:
+            kubernetes.io/hostname: k3s-worker-2
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            fsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: backup
+              image: python:3.12.9-alpine3.21
+              imagePullPolicy: IfNotPresent
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              command:
+                - python3
+                - -c
+                - |
+                  import datetime, os, shutil, sqlite3, tarfile, time
+                  from pathlib import Path
+
+                  src_root = Path("/configs")
+                  dst_root = Path("/backups/w2")
+                  stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+                  tmp_dir = Path(f"/tmp/media-w2-backup-{stamp}")
+                  tmp_dir.mkdir(parents=True, exist_ok=True)
+                  dst_root.mkdir(parents=True, exist_ok=True)
+
+                  for app_dir in sorted(p for p in src_root.iterdir() if p.is_dir()):
+                      app = app_dir.name
+                      out_app = tmp_dir / app
+                      out_app.mkdir(parents=True, exist_ok=True)
+                      for item in app_dir.rglob("*"):
+                          rel = item.relative_to(app_dir)
+                          # Skip volatile logs, backups, WAL/SHM, caches
+                          parts = set(rel.parts)
+                          if parts & {"logs", "Backups", "MediaCover", "cache", "Sentry"}:
+                              continue
+                          if item.name.endswith(("-wal", "-shm", ".log", ".pid")):
+                              continue
+                          if item.is_file():
+                              target = out_app / rel
+                              target.parent.mkdir(parents=True, exist_ok=True)
+                              if item.suffix in (".db", ".sqlite", ".sqlite3"):
+                                  with sqlite3.connect(f"file:{item}?mode=ro", uri=True, timeout=30) as sconn:
+                                      with sqlite3.connect(str(target)) as dconn:
+                                          sconn.backup(dconn)
+                                  print(f"backed up db: {app}/{rel} ({target.stat().st_size} bytes)")
+                              else:
+                                  shutil.copy2(item, target)
+
+                  archive = dst_root / f"media-w2-config-{stamp}.tar.gz"
+                  with tarfile.open(archive, "w:gz") as tf:
+                      tf.add(tmp_dir, arcname="configs")
+                  shutil.rmtree(tmp_dir, ignore_errors=True)
+                  print(f"wrote archive: {archive} ({archive.stat().st_size} bytes)")
+
+                  cutoff = time.time() - 7 * 86400
+                  for old in sorted(dst_root.glob("media-w2-config-*.tar.gz")):
+                      if old.stat().st_mtime < cutoff:
+                          old.unlink()
+                          print(f"pruned: {old.name}")
+              volumeMounts:
+                - name: seerr
+                  mountPath: /configs/seerr
+                - name: radarr
+                  mountPath: /configs/radarr
+                - name: sonarr
+                  mountPath: /configs/sonarr
+                - name: prowlarr
+                  mountPath: /configs/prowlarr
+                - name: bazarr
+                  mountPath: /configs/bazarr
+                - name: backups
+                  mountPath: /backups
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: seerr
+              persistentVolumeClaim:
+                claimName: seerr-config-local
+            - name: radarr
+              persistentVolumeClaim:
+                claimName: radarr-config-local
+            - name: sonarr
+              persistentVolumeClaim:
+                claimName: sonarr-config-local
+            - name: prowlarr
+              persistentVolumeClaim:
+                claimName: prowlarr-config-local
+            - name: bazarr
+              persistentVolumeClaim:
+                claimName: bazarr-config-local
+            - name: backups
+              persistentVolumeClaim:
+                claimName: media-config-backups
+            - name: tmp
+              emptyDir:
+                sizeLimit: 1Gi
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: media-config-backup-w1
+  namespace: media
+  labels:
+    app.kubernetes.io/part-of: media-stack
+spec:
+  schedule: "30 3 * * *"
+  timeZone: America/Los_Angeles
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app: media-config-backup-w1
+        spec:
+          restartPolicy: OnFailure
+          nodeSelector:
+            kubernetes.io/hostname: k3s-worker-1
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            fsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: backup
+              image: python:3.12.9-alpine3.21
+              imagePullPolicy: IfNotPresent
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              command:
+                - python3
+                - -c
+                - |
+                  import datetime, shutil, tarfile, time
+                  from pathlib import Path
+
+                  src_root = Path("/configs/qbittorrent")
+                  dst_root = Path("/backups/w1")
+                  stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+                  dst_root.mkdir(parents=True, exist_ok=True)
+
+                  archive = dst_root / f"qbittorrent-config-{stamp}.tar.gz"
+                  with tarfile.open(archive, "w:gz") as tf:
+                      tf.add(src_root, arcname="qbittorrent")
+                  print(f"wrote archive: {archive} ({archive.stat().st_size} bytes)")
+
+                  cutoff = time.time() - 7 * 86400
+                  for old in sorted(dst_root.glob("qbittorrent-config-*.tar.gz")):
+                      if old.stat().st_mtime < cutoff:
+                          old.unlink()
+                          print(f"pruned: {old.name}")
+              volumeMounts:
+                - name: qbittorrent
+                  mountPath: /configs/qbittorrent
+                  readOnly: true
+                - name: backups
+                  mountPath: /backups
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: qbittorrent
+              persistentVolumeClaim:
+                claimName: qbittorrent-config-local
+                readOnly: true
+            - name: backups
+              persistentVolumeClaim:
+                claimName: media-config-backups
+            - name: tmp
+              emptyDir:
+                sizeLimit: 512Mi

@@ -77,7 +77,7 @@ elif lvs "${SSD_POOL}" >/dev/null 2>&1; then
   fi
   mkdir -p "$EXPORT_PATH"
   if ! grep -qs " ${EXPORT_PATH} " /etc/fstab; then
-    echo "${LV_DEV} ${EXPORT_PATH} ext4 defaults,noatime,discard,nofail 0 2" >> /etc/fstab
+    echo "${LV_DEV} ${EXPORT_PATH} ext4 defaults,noatime,nofail 0 2" >> /etc/fstab
   fi
   systemctl daemon-reload
   mountpoint -q "$EXPORT_PATH" || mount "$EXPORT_PATH"
@@ -103,6 +103,7 @@ done
 mkdir -p /etc/exports.d
 echo "$EXPORT_LINE" > /etc/exports.d/k8s-config.exports
 
+systemctl enable --now fstrim.timer
 systemctl enable --now nfs-server
 exportfs -ra
 exportfs -v | grep -F "$EXPORT_PATH"

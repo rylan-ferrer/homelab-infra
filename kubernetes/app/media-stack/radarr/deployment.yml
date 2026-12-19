@@ -19,6 +19,8 @@ spec:
         app: radarr
         app.kubernetes.io/part-of: media-stack
     spec:
+      nodeSelector:
+        kubernetes.io/hostname: k3s-worker-2
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -45,7 +47,7 @@ spec:
               cpu: 100m
               memory: 256Mi
             limits:
-              cpu: 1000m
+              cpu: 2000m
               memory: 1Gi
           startupProbe:
             httpGet:
@@ -84,7 +86,7 @@ spec:
       volumes:
         - name: config
           persistentVolumeClaim:
-            claimName: radarr-config
+            claimName: radarr-config-local
         - name: media
           persistentVolumeClaim:
             claimName: media-nfs-pvc

@@ -7,6 +7,7 @@ metadata:
     metallb.io/loadBalancerIPs: 192.168.0.223
 spec:
   type: LoadBalancer
+  externalTrafficPolicy: Local
   selector:
     app: sonarr
   ports:

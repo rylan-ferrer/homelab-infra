@@ -10,6 +10,13 @@ spec:
     - ReadWriteMany
   persistentVolumeReclaimPolicy: Retain
   storageClassName: media-nfs
+  mountOptions:
+    - nfsvers=4.2
+    - hard
+    - noatime
+    - rsize=1048576
+    - wsize=1048576
+    - nconnect=4
   nfs:
     server: 192.168.0.202
     path: /srv/nfs/jellyfin-media
@@ -40,6 +47,13 @@ spec:
     - ReadWriteMany
   persistentVolumeReclaimPolicy: Retain
   storageClassName: media-staging
+  mountOptions:
+    - nfsvers=4.2
+    - hard
+    - noatime
+    - rsize=1048576
+    - wsize=1048576
+    - nconnect=4
   nfs:
     server: 192.168.0.203
     path: /srv/nfs/media-staging
@@ -57,3 +71,16 @@ spec:
   resources:
     requests:
       storage: 100Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: media-config-backups
+  namespace: media
+spec:
+  storageClassName: nfs-ssd
+  accessModes:
+    - ReadWriteMany
+  resources:
+    requests:
+      storage: 5Gi

@@ -17,13 +17,20 @@ clone {
     enabled = true
   }
 
+  operating_system {
+    type = "l26"
+  }
+
   cpu {
     cores = 2
+    type  = "host"
   }
+
+  scsi_hardware = "virtio-scsi-single"
 
   memory {
     dedicated = 4096
-    floating  = 2048
+    floating  = 0
   }
 
   initialization {

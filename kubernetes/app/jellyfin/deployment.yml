@@ -15,9 +15,8 @@ spec:
       labels:
         app: jellyfin
     spec:
-      # Keep Jellyfin's 16Gi emptyDir /cache on the SSD-backed worker VMs
-      # (node1-node3, 50G disks) rather than HDD-backed k3s-worker-4 (node4)
-      # or the 20G control-plane nodes.
+      # Pin Jellyfin to k3s-worker-2 (node2 i7-8700T, 8 vCPU, Intel UHD 630 iGPU,
+      # and local-path SSD PVCs for /config and /cache).
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
@@ -26,14 +25,14 @@ spec:
                   - key: kubernetes.io/hostname
                     operator: In
                     values:
-                      - k3s-worker-1
                       - k3s-worker-2
-                      - k3s-worker-3
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
         runAsGroup: 1000
         fsGroup: 1000
+        supplementalGroups:
+          - 992
       containers:
         - name: jellyfin-ct
           image: jellyfin/jellyfin:2026121421
@@ -45,9 +44,11 @@ spec:
             requests:
               cpu: 500m
               memory: 1Gi
+              gpu.intel.com/i915: "1"
             limits:
-              cpu: 2000m
+              cpu: 6000m
               memory: 4Gi
+              gpu.intel.com/i915: "1"
           # Probes tolerate NFS latency spikes (SQLite config on NFS stalls during
           # heavy download/import I/O). Startup allows up to 25m for DB migrations.
           startupProbe:
@@ -89,13 +90,13 @@ spec:
       volumes:
         - name: jellyfin-pvc
           persistentVolumeClaim:
-            claimName: jellyfin-config
+            claimName: jellyfin-config-local
         - name: jellyfin-media
           persistentVolumeClaim:
             claimName: jellyfin-media-pvc
         - name: jellyfin-cache
-          emptyDir:
-            sizeLimit: 16Gi
+          persistentVolumeClaim:
+            claimName: jellyfin-cache-local
         - name: jellyfin-tmp
           emptyDir:
-            sizeLimit: 1Gi
+            sizeLimit: 16Gi

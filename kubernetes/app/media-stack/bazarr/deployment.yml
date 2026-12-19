@@ -19,6 +19,8 @@ spec:
         app: bazarr
         app.kubernetes.io/part-of: media-stack
     spec:
+      nodeSelector:
+        kubernetes.io/hostname: k3s-worker-2
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -39,7 +41,7 @@ spec:
               cpu: 50m
               memory: 128Mi
             limits:
-              cpu: 500m
+              cpu: 1000m
               memory: 512Mi
           startupProbe:
             httpGet:
@@ -76,7 +78,7 @@ spec:
       volumes:
         - name: config
           persistentVolumeClaim:
-            claimName: bazarr-config
+            claimName: bazarr-config-local
         - name: media
           persistentVolumeClaim:
             claimName: media-nfs-pvc

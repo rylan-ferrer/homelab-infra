@@ -1,0 +1,101 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: jellyfin-config-backup
+  namespace: default
+  labels:
+    app: jellyfin
+spec:
+  schedule: "30 3 * * *"
+  timeZone: America/Los_Angeles
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app: jellyfin-config-backup
+        spec:
+          restartPolicy: Never
+          nodeSelector:
+            kubernetes.io/hostname: k3s-worker-2
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            fsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: backup
+              image: python:3.12.9-alpine3.21
+              imagePullPolicy: IfNotPresent
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              command:
+                - python3
+                - -c
+                - |
+                  import datetime, os, shutil, sqlite3, tarfile, time
+                  from pathlib import Path
+
+                  src_root = Path("/config")
+                  dst_root = Path("/backups")
+                  stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+                  tmp_dir = Path(f"/tmp/jf-backup-{stamp}")
+                  tmp_dir.mkdir(parents=True, exist_ok=True)
+                  dst_root.mkdir(parents=True, exist_ok=True)
+
+                  # Consistent hot SQLite backups for all *.db files
+                  db_dir = tmp_dir / "sqlite"
+                  for db_path in sorted(src_root.rglob("*.db")):
+                      rel = db_path.relative_to(src_root)
+                      out = db_dir / rel
+                      out.parent.mkdir(parents=True, exist_ok=True)
+                      with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=30) as sconn:
+                          with sqlite3.connect(str(out)) as dconn:
+                              sconn.backup(dconn)
+                      print(f"backed up db: {rel} ({out.stat().st_size} bytes)")
+
+                  # Archive XML/JSON configs and plugin configs alongside DB snapshots
+                  archive = dst_root / f"jellyfin-config-{stamp}.tar.gz"
+                  with tarfile.open(archive, "w:gz") as tf:
+                      if db_dir.exists():
+                          tf.add(db_dir, arcname="sqlite")
+                      for sub in ("config", "plugins/configurations"):
+                          p = src_root / sub
+                          if p.exists():
+                              tf.add(p, arcname=sub)
+                  shutil.rmtree(tmp_dir, ignore_errors=True)
+                  print(f"wrote archive: {archive} ({archive.stat().st_size} bytes)")
+
+                  # Prune archives older than 7 days
+                  cutoff = time.time() - 7 * 86400
+                  for old in sorted(dst_root.glob("jellyfin-config-*.tar.gz")):
+                      if old.stat().st_mtime < cutoff:
+                          old.unlink()
+                          print(f"pruned: {old.name}")
+              volumeMounts:
+                - name: config
+                  mountPath: /config
+                - name: backups
+                  mountPath: /backups
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: config
+              persistentVolumeClaim:
+                claimName: jellyfin-config-local
+            - name: backups
+              persistentVolumeClaim:
+                claimName: jellyfin-config-backups
+            - name: tmp
+              emptyDir:
+                sizeLimit: 1Gi
