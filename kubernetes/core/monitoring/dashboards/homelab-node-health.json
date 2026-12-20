@@ -10,7 +10,7 @@
   ],
   "timezone": "browser",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "editable": true,
   "graphTooltip": 1,
   "refresh": "30s",
@@ -3515,7 +3515,7 @@
     {
       "id": 30,
       "type": "table",
-      "title": "Pods Running on $node (click namespace or pod to drill down)",
+      "title": "Pods Running on $node (click namespace, workload, or pod to drill down)",
       "description": "",
       "datasource": {
         "type": "prometheus",
@@ -3534,7 +3534,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "max by (namespace, pod) (kube_pod_info{node=\"$node\"})",
+          "expr": "max by (namespace, workload, pod) (kube_pod_info{node=\"$node\"} * on(namespace, pod) group_left(workload) max by (namespace, pod, workload) (namespace_workload_pod:kube_pod_owner:relabel))",
           "refId": "A",
           "format": "table",
           "instant": true,
@@ -3655,17 +3655,19 @@
               "Value #D": "CPU Req",
               "Value #E": "Mem Req",
               "Value #F": "Mem Lim",
-              "Value #G": "Restarts"
+              "Value #G": "Restarts",
+              "workload": "Workload"
             },
             "indexByName": {
               "Namespace": 0,
-              "Pod": 1,
-              "CPU Usage": 2,
-              "Memory WSS": 3,
-              "CPU Req": 4,
-              "Mem Req": 5,
-              "Mem Lim": 6,
-              "Restarts": 7
+              "Workload": 1,
+              "Pod": 2,
+              "CPU Usage": 3,
+              "Memory WSS": 4,
+              "CPU Req": 5,
+              "Mem Req": 6,
+              "Mem Lim": 7,
+              "Restarts": 8
             }
           }
         }
@@ -3716,6 +3718,23 @@
           {
             "matcher": {
               "id": "byName",
+              "options": "Workload"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Continuous History: ${__value.text}",
+                    "url": "/d/homelab-pod-deep-dive?var-namespace=${__data.fields.Namespace}&var-workload=${__data.fields.Workload}&var-pod=$__all&${__url_time_range}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
               "options": "Pod"
             },
             "properties": [
@@ -3724,7 +3743,7 @@
                 "value": [
                   {
                     "title": "Deep Dive ${__value.text}",
-                    "url": "/d/homelab-pod-deep-dive?var-namespace=${__data.fields.Namespace}&var-pod=${__data.fields.Pod}&${__url_time_range}"
+                    "url": "/d/homelab-pod-deep-dive?var-namespace=${__data.fields.Namespace}&var-workload=${__data.fields.Workload}&var-pod=${__data.fields.Pod}&${__url_time_range}"
                   }
                 ]
               }

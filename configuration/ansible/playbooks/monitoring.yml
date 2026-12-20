@@ -90,3 +90,9 @@
         kubeconfig: "{{ kubeconfig_path }}"
         state: present
         src: "{{ playbook_dir }}/../../../kubernetes/core/pve-exporter/pve-servicemonitor.yml"
+
+    - name: 📝 Deploy SSD-only Loki + Fluent Bit centralized logging stack
+      ansible.builtin.shell:
+        cmd: k3s kubectl apply -k "{{ playbook_dir }}/../../../kubernetes/core/logging"
+      register: logging_result
+      changed_when: "'unchanged' not in logging_result.stdout"

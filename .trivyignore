@@ -22,3 +22,7 @@ KSV-0012 kubernetes/app/media-stack/qbittorrent/deployment.yml
 KSV-0014 kubernetes/app/media-stack/qbittorrent/deployment.yml
 KSV-0022 kubernetes/app/media-stack/qbittorrent/deployment.yml
 KSV-0118 kubernetes/app/media-stack/qbittorrent/deployment.yml
+
+# Fluent Bit DaemonSet requires UID 0 and read-only /var/log hostPath mounts to tail kubelet pod logs
+KSV-0012 kubernetes/core/logging/fluent-bit.yml
+KSV-0023 kubernetes/core/logging/fluent-bit.yml
