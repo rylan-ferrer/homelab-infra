@@ -53,8 +53,10 @@ data:
     IDLE_COOLDOWN_SEC = int(os.environ.get("IDLE_COOLDOWN_SEC", "300"))
     POLL_INTERVAL_SEC = int(os.environ.get("POLL_INTERVAL_SEC", "30"))
     CHECK_INTERVAL_SEC = int(os.environ.get("CHECK_INTERVAL_SEC", "15"))
-    BW_LIMIT_BYTES_PER_SEC = float(os.environ.get("BW_LIMIT_MBPS", "30")) * 1024 * 1024
-    CHUNK_SIZE = 1024 * 1024  # 1 MiB
+    BW_LIMIT_MBPS = float(os.environ.get("BW_LIMIT_MBPS", "80"))
+    BW_LIMIT_NODE3_MBPS = float(os.environ.get("BW_LIMIT_NODE3_MBPS", str(BW_LIMIT_MBPS)))
+    BW_LIMIT_NODE4_MBPS = float(os.environ.get("BW_LIMIT_NODE4_MBPS", str(BW_LIMIT_MBPS)))
+    CHUNK_SIZE = max(1, int(os.environ.get("CHUNK_SIZE_MIB", "4"))) * 1024 * 1024
     MIN_FILE_AGE_SEC = int(os.environ.get("MIN_FILE_AGE_SEC", "30"))
     STALE_TMP_SEC = int(os.environ.get("STALE_TMP_SEC", str(24 * 3600)))
 
@@ -82,6 +84,7 @@ data:
             "tv": "/media/tv",
             "complete": "/media/torrents/complete",
             "tmp": "/media/torrents/.mover-tmp",
+            "bw_limit_mbps": BW_LIMIT_NODE4_MBPS,
         },
         "node3": {
             "name": "node3",
@@ -90,8 +93,13 @@ data:
             "tv": "/media2/tv",
             "complete": "/media2/torrents/complete",
             "tmp": "/media2/torrents/.mover-tmp",
+            "bw_limit_mbps": BW_LIMIT_NODE3_MBPS,
         },
     }
+
+
+    def pool_bw_limit_mbps(pool_name: str) -> float:
+        return float(MEDIA_POOLS.get(pool_name, {}).get("bw_limit_mbps", BW_LIMIT_MBPS))
 
     STATUS_PORT = int(os.environ.get("STATUS_PORT", "8080"))
 
@@ -121,6 +129,7 @@ data:
     wake_event = threading.Event()
     manual_trigger_lock = threading.Lock()
     manual_trigger_active = False
+    INITIAL_POOL = "node3" if MEDIA_COMPLETE_DIR.startswith("/media2") else "node4"
     status_lock = threading.Lock()
     status_data = {
         "state": "starting",
@@ -135,7 +144,8 @@ data:
         "qbt_ok": False,
         "idle_seconds": 0,
         "idle_cooldown_sec": IDLE_COOLDOWN_SEC,
-        "bw_limit_mbps": BW_LIMIT_BYTES_PER_SEC / (1024 * 1024),
+        "bw_limit_mbps": pool_bw_limit_mbps(INITIAL_POOL),
+        "bw_limits_mbps": {k: v["bw_limit_mbps"] for k, v in MEDIA_POOLS.items()},
         "dest_dir": MEDIA_COMPLETE_DIR,
         "staging_used_pct": None,
         "staging_free_gb": None,
@@ -146,7 +156,7 @@ data:
         "busy_reason": None,
         "auto_router": {
             "enabled": AUTO_ROOT_SWITCH_ENABLED,
-            "active_pool": "node3" if MEDIA_COMPLETE_DIR.startswith("/media2") else "node4",
+            "active_pool": INITIAL_POOL,
             "active_radarr_dir": None,
             "active_sonarr_dir": None,
             "min_free_gb": AUTO_ROOT_MIN_FREE_GB,
@@ -355,7 +365,11 @@ data:
         }
 
         if not AUTO_ROOT_SWITCH_ENABLED:
-            update_status(auto_router=ar, dest_dir=MEDIA_POOLS[current_pool]["complete"])
+            update_status(
+                auto_router=ar,
+                dest_dir=MEDIA_POOLS[current_pool]["complete"],
+                bw_limit_mbps=pool_bw_limit_mbps(current_pool),
+            )
             return current_pool
 
         detected_pool = None
@@ -425,7 +439,11 @@ data:
         if switched:
             ar["last_switched"] = now_iso
 
-        update_status(auto_router=ar, dest_dir=MEDIA_POOLS[target_pool]["complete"])
+        update_status(
+            auto_router=ar,
+            dest_dir=MEDIA_POOLS[target_pool]["complete"],
+            bw_limit_mbps=pool_bw_limit_mbps(target_pool),
+        )
         return target_pool
 
 
@@ -769,6 +787,8 @@ data:
         """
         target_pool = pick_transfer_pool(cand, active_pool)
         pool_cfg = MEDIA_POOLS[target_pool]
+        target_bw_mbps = pool_bw_limit_mbps(target_pool)
+        target_bw_bps = target_bw_mbps * 1024 * 1024
         pool_tmp_dir = pool_cfg["tmp"]
         pool_complete_dir = pool_cfg["complete"]
         state = load_state(pool_tmp_dir)
@@ -814,8 +834,9 @@ data:
             done_before += resume_offset
             file_plan.append((state_key, rel_path, src_file, tmp_file, src_size, src_mtime_ns, resume_offset))
 
+        update_status(bw_limit_mbps=target_bw_mbps)
         log(
-            f"Moving {cat + '/' if cat else ''}{name} "
+            f"Moving {cat + '/' if cat else ''}{name} -> {target_pool} @ {target_bw_mbps:.0f} MiB/s "
             f"({total_bytes / (1024 ** 3):.2f} GiB, resuming from {done_before / (1024 ** 2):.1f} MiB)"
         )
         bytes_done = done_before
@@ -880,8 +901,8 @@ data:
                         },
                     )
 
-                    if BW_LIMIT_BYTES_PER_SEC > 0:
-                        expected = session_bytes / BW_LIMIT_BYTES_PER_SEC
+                    if target_bw_bps > 0:
+                        expected = session_bytes / target_bw_bps
                         elapsed = time.monotonic() - session_start
                         sleep_for = expected - elapsed
                         if sleep_for > 0:
@@ -936,11 +957,12 @@ data:
         idle_since = None
         last_cleanup = 0.0
         last_route_check = 0.0
-        active_pool = "node3" if MEDIA_COMPLETE_DIR.startswith("/media2") else "node4"
+        active_pool = INITIAL_POOL
 
         log(
             f"media-mover started: {STAGING_COMPLETE_DIR} -> {MEDIA_POOLS[active_pool]['complete']} "
-            f"(bw={BW_LIMIT_BYTES_PER_SEC / (1024 * 1024):.0f} MiB/s, "
+            f"(bw=node3:{BW_LIMIT_NODE3_MBPS:.0f}/node4:{BW_LIMIT_NODE4_MBPS:.0f} MiB/s, "
+            f"chunk={CHUNK_SIZE // (1024 * 1024)} MiB, "
             f"cooldown={IDLE_COOLDOWN_SEC}s, check={CHECK_INTERVAL_SEC}s, "
             f"io_thresh={JELLYFIN_IO_THRESHOLD_BPS / 1024:.0f} KiB/s, "
             f"auto_route={AUTO_ROOT_SWITCH_ENABLED}, floor={AUTO_ROOT_MIN_FREE_GB} GiB, margin={AUTO_ROOT_SWITCH_MARGIN_GB} GiB)"

@@ -61,7 +61,13 @@ spec:
             - name: CHECK_INTERVAL_SEC
               value: "15"
             - name: BW_LIMIT_MBPS
-              value: "30"
+              value: "80"
+            - name: BW_LIMIT_NODE3_MBPS
+              value: "80"
+            - name: BW_LIMIT_NODE4_MBPS
+              value: "45"
+            - name: CHUNK_SIZE_MIB
+              value: "4"
             - name: MIN_FILE_AGE_SEC
               value: "30"
             - name: QBT_URL

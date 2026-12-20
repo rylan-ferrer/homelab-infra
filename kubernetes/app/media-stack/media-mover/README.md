@@ -7,7 +7,7 @@ Stages all qBittorrent downloads onto a dedicated **100 GiB SSD-backed NFS volum
 1. **Jellyfin `/Sessions` API** — blocks if any session reports `NowPlayingItem` (active or paused playback).
 2. **Prometheus I/O metrics** — blocks if `jellyfin-app` combined RX+TX exceeds `JELLYFIN_IO_THRESHOLD_BPS` (default `256 KiB/s` over `[2m]`), catching streams, library scans, and background NFS reads.
 
-Transfers run via a resumable, **30 MiB/s bandwidth-capped** chunked copy into `/media/torrents/.mover-tmp`, checking Jellyfin every **15 seconds**. If Jellyfin becomes active mid-file, `media-mover` flushes and pauses immediately, preserving partial progress for the next idle window. Once a release completes, it is atomically renamed into `/media/torrents/complete/{cat}/{name}`, removed from SSD staging, and Radarr/Sonarr is triggered for import.
+Transfers run via a resumable, **per-pool bandwidth-capped** (`80 MiB/s` to dedicated `node3` HDDs, `45 MiB/s` to shared `node4` HDD) `4 MiB` chunked copy into `/media/torrents/.mover-tmp`, checking Jellyfin every **15 seconds**. If Jellyfin becomes active mid-file, `media-mover` flushes and pauses immediately, preserving partial progress for the next idle window. Once a release completes, it is atomically renamed into `/media/torrents/complete/{cat}/{name}`, removed from SSD staging, and Radarr/Sonarr is triggered for import.
 
 ## One-Time Secret Creation (Out-of-Band from Git)
 
@@ -26,7 +26,10 @@ kubectl create secret generic media-mover-secrets \
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `BW_LIMIT_MBPS` | `30` | Maximum copy throughput (MiB/s) |
+| `BW_LIMIT_MBPS` | `80` | Default fallback maximum copy throughput (MiB/s) |
+| `BW_LIMIT_NODE3_MBPS` | `80` | Maximum copy throughput to `node3` dedicated HDD pool (MiB/s) |
+| `BW_LIMIT_NODE4_MBPS` | `45` | Maximum copy throughput to `node4` shared OS+media HDD pool (MiB/s) |
+| `CHUNK_SIZE_MIB` | `4` | Copy buffer chunk size (MiB) |
 | `IDLE_COOLDOWN_SEC` | `300` | Continuous idle time required before moving |
 | `CHECK_INTERVAL_SEC` | `15` | Mid-file Jellyfin check interval |
 | `JELLYFIN_IO_THRESHOLD_BPS` | `262144` | Combined Jellyfin RX+TX threshold (bytes/s) |
