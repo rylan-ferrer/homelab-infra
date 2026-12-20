@@ -5,6 +5,8 @@
   vars:
     remote_manifest_dir: /tmp/homelab-k8s
     adguard_dns_rewrites:
+      - domain: nexus.internal
+        answer: 192.168.0.218
       - domain: nexus.lan
         answer: 192.168.0.218
       - domain: adguard.internal
@@ -33,6 +35,8 @@
         answer: 192.168.0.225
       - domain: bazarr.internal
         answer: 192.168.0.226
+      - domain: jellydash.internal
+        answer: 192.168.0.227
 
   tasks:
     - name: Stage Kubernetes manifests on control-plane node

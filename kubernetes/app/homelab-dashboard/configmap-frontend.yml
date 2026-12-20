@@ -903,7 +903,7 @@ data:
             </div>
             <div class="rail-row">
               <span class="rail-key">Portal</span>
-              <span class="rail-val">nexus.lan</span>
+              <span class="rail-val">nexus.internal</span>
             </div>
           </div>
         </aside>
@@ -995,7 +995,7 @@ data:
           </div>
 
           <footer class="footer">
-            <div><span class="mono">nexus.lan</span> · Restricted to <span class="mono">192.168.0.0/16</span> &amp; <span class="mono">100.64.0.0/10</span> · Keys <span class="mono">1–5</span> switch tabs, <span class="mono">⌘K</span> searches</div>
+            <div><span class="mono">nexus.internal</span> · Restricted to <span class="mono">192.168.0.0/16</span> &amp; <span class="mono">100.64.0.0/10</span> · Keys <span class="mono">1–5</span> switch tabs, <span class="mono">⌘K</span> searches</div>
             <div id="lastSyncedText" class="mono">Auto-syncing every 15s</div>
           </footer>
         </div>

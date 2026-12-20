@@ -34,7 +34,7 @@ flowchart TD
 
     subgraph Layer4 ["4. Application Workloads"]
         direction LR
-        APP_PORTAL["Homelab Portal<br>• Nexus Dashboard (nexus.lan)"]:::app
+        APP_PORTAL["Homelab Portal<br>• Nexus Dashboard (nexus.internal)"]:::app
         APP_NET["Network &amp; Smart Home<br>• AdGuard Home (adguard.internal)<br>• Home Assistant (homeassist.internal)"]:::app
         APP_MEDIA["Media &amp; Games<br>• Jellyfin (jellyfin.internal) &amp; Arr Stack (media ns)<br>• Seerr · Radarr · Sonarr · Prowlarr · qBittorrent (ProtonVPN) · Bazarr<br>• Minecraft Server (minecraft.internal)"]:::app
         APP_PRINT["3D Printing Tools<br>• BambuBuddy (bambuddy.internal)<br>• Bambu Studio Slicer API"]:::app
@@ -129,7 +129,7 @@ All internal services are resolved via **AdGuard Home (`192.168.0.213`)** on the
 
 | Service | Local / Tailscale Address | IP & Port | Exposure |
 | --- | --- | --- | --- |
-| **Nexus Dashboard** | `http://nexus.lan` | `192.168.0.218:80` | LAN & Tailscale only |
+| **Nexus Dashboard** | `http://nexus.internal` | `192.168.0.218:80` | LAN & Tailscale only |
 | **AdGuard Home** | `http://adguard.internal` | `192.168.0.213:80` / `:53` | LAN & Tailscale |
 | **BambuBuddy** | `http://bambuddy.internal` | `192.168.0.214:80` | LAN & Tailscale |
 | **Jellyfin** | `http://jellyfin.internal` | `192.168.0.215:80` | **LAN & Tailscale only** (no Cloudflare exposure) |

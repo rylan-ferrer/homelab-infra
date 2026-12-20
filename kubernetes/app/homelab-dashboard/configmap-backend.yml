@@ -106,7 +106,7 @@ data:
         "adguard-home/adguard-home": {
             "title": "AdGuard Home",
             "subtitle": "Network DNS & Ad Blocker",
-            "description": "Cluster-hosted DNS sinkhole & local DNS resolver (nexus.lan / *.internal) across LAN and Tailscale.",
+            "description": "Cluster-hosted DNS sinkhole & local DNS resolver (*.internal) across LAN and Tailscale.",
             "category": "network",
             "icon": "adguard",
             "accent": "#10b981",
@@ -1611,7 +1611,7 @@ data:
                 "kubernetesVersion": nodes_summary[0]["kubeletVersion"] if nodes_summary else "k3s",
                 "metallbPool": "192.168.0.212 – 192.168.0.253",
                 "publicWanIp": public_wan_ip,
-                "localDns": "http://nexus.lan",
+                "localDns": "http://nexus.internal",
                 "cpuCoresTotal": round(cluster_cpu_cores, 1),
                 "cpuPercentAvg": round((cluster_cpu_used_cores / cluster_cpu_cores) * 100.0, 1)
                 if cluster_cpu_cores > 0
