@@ -40,6 +40,8 @@ kubectl rollout status deployment/qbittorrent-app -n media --timeout=180s
    - **Keep incomplete torrents in:** `/staging/incomplete`
    - Categories: `movies` → `/staging/complete/movies`, `tv` → `/staging/complete/tv`
    - **Queueing → Max active downloads:** `3` (keeps concurrent 4K downloads within the 100 GiB SSD staging pool)
+   - **Excluded File Names** (enabled via Web UI or API to block fake executable/malware releases):
+     `*.exe`, `*.lnk`, `*.scr`, `*.bat`, `*.cmd`, `*.vbs`, `*.vbe`, `*.js`, `*.jse`, `*.msi`, `*.msp`, `*.com`, `*.pif`, `*.ps1`, `*.hta`, `*.cpl`, `*.dll`, `*.jar`, `*.reg`, `*.wsf`, `*.wsh`, `*.dmg`, `*.apk`, `*.iso`, `*.img`, `*.zip`, `*.zipx`, `*.rar`, `*.7z`, `*.arj`
 5. Under **Settings → Connection**:
    - Confirm **Network interface** is set to `tun0` (or `wg0` — Gluetun sets this automatically via `{{VPN_INTERFACE}}` once localhost bypass is enabled).
 

@@ -108,6 +108,15 @@ data:
         "moving",
     }
 
+    BLOCKED_EXTENSIONS = {
+        ".exe", ".lnk", ".scr", ".bat", ".cmd",
+        ".vbs", ".vbe", ".js", ".jse", ".msi",
+        ".msp", ".com", ".pif", ".ps1", ".hta",
+        ".cpl", ".dll", ".jar", ".reg", ".wsf",
+        ".wsh", ".dmg", ".apk",
+    }
+    _blocked_logged = set()
+
     stop_event = threading.Event()
     wake_event = threading.Event()
     manual_trigger_lock = threading.Lock()
@@ -658,6 +667,15 @@ data:
                 log(f"Warning: cannot stat {full_path}: {exc}")
                 continue
             if total_bytes == 0 and not os.path.isfile(full_path):
+                continue
+            blocked_files = [
+                rel for rel, *_ in files
+                if os.path.splitext(rel)[1].lower() in BLOCKED_EXTENSIONS
+            ]
+            if blocked_files:
+                if full_path not in _blocked_logged:
+                    log(f"BLOCKED (dangerous extension): skipping {full_path} ({blocked_files[:3]})")
+                    _blocked_logged.add(full_path)
                 continue
             if now - max_mtime < MIN_FILE_AGE_SEC:
                 continue
