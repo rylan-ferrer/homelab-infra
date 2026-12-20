@@ -1,0 +1,266 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: old-pod-cleanup
+  namespace: kube-system
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: old-pod-cleanup
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: old-pod-cleanup
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: old-pod-cleanup
+subjects:
+  - kind: ServiceAccount
+    name: old-pod-cleanup
+    namespace: kube-system
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: old-pod-cleanup-script
+  namespace: kube-system
+data:
+  cleanup.py: |
+    #!/usr/bin/env python3
+    """
+    Deletes old finished, failed, evicted, or unknown pods across all namespaces.
+    Never deletes Running or Pending pods.
+    """
+    from datetime import datetime, timezone
+    import json
+    import os
+    import ssl
+    import sys
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+
+    TOKEN_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/token"
+    CA_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
+
+    DELETABLE_PHASES = {"Succeeded", "Failed", "Unknown"}
+
+
+    def k8s_request(method: str, path: str) -> dict:
+        host = os.environ.get("KUBERNETES_SERVICE_HOST", "kubernetes.default.svc")
+        port = os.environ.get("KUBERNETES_SERVICE_PORT", "443")
+        with open(TOKEN_PATH, "r", encoding="utf-8") as f:
+            token = f.read().strip()
+        ctx = ssl.create_default_context(cafile=CA_PATH)
+        req = urllib.request.Request(
+            f"https://{host}:{port}{path}",
+            method=method,
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/json",
+            },
+        )
+        with urllib.request.urlopen(req, context=ctx, timeout=15) as resp:
+            body = resp.read().decode("utf-8")
+            return json.loads(body) if body else {}
+
+
+    def parse_ts(value: str | None) -> datetime | None:
+        if not value:
+            return None
+        try:
+            return datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+
+
+    def pod_reference_time(pod: dict) -> datetime | None:
+        status = pod.get("status") or {}
+        meta = pod.get("metadata") or {}
+
+        finished_times = []
+        for key in ("initContainerStatuses", "containerStatuses"):
+            for cs in status.get(key) or []:
+                terminated = (cs.get("state") or {}).get("terminated") or {}
+                ts = parse_ts(terminated.get("finishedAt"))
+                if ts:
+                    finished_times.append(ts)
+        if finished_times:
+            return max(finished_times)
+
+        for candidate in (
+            status.get("startTime"),
+            meta.get("creationTimestamp"),
+        ):
+            ts = parse_ts(candidate)
+            if ts:
+                return ts
+        return None
+
+
+    def main() -> int:
+        min_age_hours = float(os.environ.get("MIN_AGE_HOURS", "24"))
+        dry_run = os.environ.get("DRY_RUN", "false").lower() in ("1", "true", "yes")
+        now = datetime.now(timezone.utc)
+
+        pods = k8s_request("GET", "/api/v1/pods").get("items", [])
+        print(
+            f"Scanning {len(pods)} pods (min_age_hours={min_age_hours}, dry_run={dry_run})"
+        )
+
+        deleted = 0
+        skipped_recent = 0
+        errors = 0
+
+        for pod in pods:
+            meta = pod.get("metadata") or {}
+            status = pod.get("status") or {}
+            ns = meta.get("namespace", "")
+            name = meta.get("name", "")
+            phase = status.get("phase", "")
+            reason = status.get("reason", "")
+
+            if phase not in DELETABLE_PHASES and reason != "Evicted":
+                continue
+
+            if meta.get("deletionTimestamp"):
+                continue
+
+            ref_time = pod_reference_time(pod)
+            if ref_time is None:
+                continue
+
+            age_hours = (now - ref_time).total_seconds() / 3600.0
+            if age_hours < min_age_hours:
+                skipped_recent += 1
+                print(
+                    f"SKIP (age={age_hours:.1f}h < {min_age_hours}h): {ns}/{name} (phase={phase}, reason={reason or '-'})"
+                )
+                continue
+
+            label = reason or phase
+            if dry_run:
+                print(f"DRY-RUN DELETE: {ns}/{name} ({label}, age={age_hours:.1f}h)")
+                deleted += 1
+                continue
+
+            path = f"/api/v1/namespaces/{urllib.parse.quote(ns)}/pods/{urllib.parse.quote(name)}"
+            try:
+                k8s_request("DELETE", path)
+                print(f"DELETED: {ns}/{name} ({label}, age={age_hours:.1f}h)")
+                deleted += 1
+            except urllib.error.HTTPError as exc:
+                if exc.code == 404:
+                    print(f"ALREADY GONE: {ns}/{name}")
+                else:
+                    print(f"ERROR deleting {ns}/{name}: HTTP {exc.code}", file=sys.stderr)
+                    errors += 1
+            except Exception as exc:
+                print(f"ERROR deleting {ns}/{name}: {exc}", file=sys.stderr)
+                errors += 1
+
+        print(
+            f"Summary: scanned={len(pods)}, deleted={deleted}, skipped_recent={skipped_recent}, errors={errors}"
+        )
+        return 1 if errors else 0
+
+
+    if __name__ == "__main__":
+        sys.exit(main())
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: old-pod-cleanup
+  namespace: kube-system
+  labels:
+    app: old-pod-cleanup
+spec:
+  schedule: "15 5 * * *"
+  timeZone: "America/Los_Angeles"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 180
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            app: old-pod-cleanup
+        spec:
+          serviceAccountName: old-pod-cleanup
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: cleanup
+              image: python:3.12.9-alpine3.21
+              imagePullPolicy: IfNotPresent
+              command:
+                - python3
+                - -B
+                - /app/cleanup.py
+              env:
+                - name: MIN_AGE_HOURS
+                  value: "24"
+                - name: DRY_RUN
+                  value: "false"
+              resources:
+                requests:
+                  cpu: 25m
+                  memory: 32Mi
+                limits:
+                  cpu: 200m
+                  memory: 128Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                runAsNonRoot: true
+                runAsUser: 10001
+                runAsGroup: 10001
+                seccompProfile:
+                  type: RuntimeDefault
+                capabilities:
+                  drop:
+                    - ALL
+              volumeMounts:
+                - name: script
+                  mountPath: /app
+                  readOnly: true
+                - name: kube-api-access
+                  mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+                  readOnly: true
+          volumes:
+            - name: script
+              configMap:
+                name: old-pod-cleanup-script
+                defaultMode: 0444
+            - name: kube-api-access
+              projected:
+                defaultMode: 0444
+                sources:
+                  - serviceAccountToken:
+                      path: token
+                      expirationSeconds: 600
+                  - configMap:
+                      name: kube-root-ca.crt
+                      items:
+                        - key: ca.crt
+                          path: ca.crt

@@ -59,6 +59,12 @@
       register: cf_netpol_result
       changed_when: "'unchanged' not in cf_netpol_result.stdout"
 
+    - name: Deploy daily old pod cleanup CronJob
+      ansible.builtin.shell:
+        cmd: k3s kubectl apply -f "{{ remote_manifest_dir }}/core/pod-cleanup/pod-cleanup-cronjob.yml"
+      register: pod_cleanup_result
+      changed_when: "'unchanged' not in pod_cleanup_result.stdout"
+
     - name: Deploy AdGuard Home
       ansible.builtin.shell:
         cmd: k3s kubectl apply -k "{{ remote_manifest_dir }}/app/adguard-home"
