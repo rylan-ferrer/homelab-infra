@@ -1,0 +1,144 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: jellydash-app
+  namespace: media
+  labels:
+    app: jellydash
+    app.kubernetes.io/part-of: media-stack
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: jellydash
+  template:
+    metadata:
+      labels:
+        app: jellydash
+        app.kubernetes.io/part-of: media-stack
+    spec:
+      # Pin Jellydash to k3s-worker-3 (node3 Samsung 850 EVO SSD) for local-path SQLite.
+      nodeSelector:
+        kubernetes.io/hostname: k3s-worker-3
+      automountServiceAccountToken: false
+      containers:
+        - name: jellydash
+          image: ghcr.io/themartz90/jellydash:2.5.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 80
+              protocol: TCP
+          env:
+            - name: APP_ENV
+              value: production
+            - name: APP_DEBUG
+              value: "false"
+            - name: APP_DEFAULT_LANGUAGE
+              value: en
+            - name: APP_TIMEZONE
+              value: America/Los_Angeles
+            - name: TZ
+              value: America/Los_Angeles
+            - name: DB_DRIVER
+              value: sqlite3
+            - name: DB_NAME
+              value: /var/www/html/var/data/jellydash.sqlite
+            - name: JELLYFIN_URL
+              value: http://jellyfin-svc.default.svc.cluster.local
+            - name: JELLYFIN_LINK_URL
+              value: http://jellyfin.internal
+            - name: JELLYSEER_URL
+              value: http://seerr-svc.media.svc.cluster.local
+            - name: POLLER_ENABLED
+              value: "true"
+            - name: POLL_INTERVAL
+              value: "10"
+            - name: ARTWORK_STORAGE_LIMIT_MB
+              value: "512"
+            - name: AUTH_ENABLED
+              value: "false"
+          envFrom:
+            # Created out-of-band (never committed to Git): JELLYFIN_API_TOKEN, JELLYSEER_API_TOKEN
+            - secretRef:
+                name: jellydash-secrets
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 1000m
+              memory: 512Mi
+          startupProbe:
+            httpGet:
+              path: /healthz.php
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 36
+          readinessProbe:
+            httpGet:
+              path: /healthz.php
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz.php
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 6
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+              add:
+                - CHOWN
+                - DAC_OVERRIDE
+                - SETGID
+                - SETUID
+                - NET_BIND_SERVICE
+          volumeMounts:
+            - name: data
+              mountPath: /var/www/html/var/data
+              subPath: data
+            - name: data
+              mountPath: /var/www/html/cache
+              subPath: cache
+            - name: data
+              mountPath: /var/www/html/var/cache
+              subPath: var-cache
+            - name: data
+              mountPath: /var/www/html/var/log
+              subPath: logs
+            - name: data
+              mountPath: /var/www/html/var/sessions
+              subPath: sessions
+            - name: data
+              mountPath: /var/www/html/public/uploads
+              subPath: uploads
+            - name: apache-run
+              mountPath: /var/run/apache2
+            - name: apache-lock
+              mountPath: /var/lock/apache2
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: jellydash-data-local
+        - name: apache-run
+          emptyDir:
+            sizeLimit: 16Mi
+        - name: apache-lock
+          emptyDir:
+            sizeLimit: 16Mi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 128Mi

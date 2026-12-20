@@ -26,3 +26,7 @@ KSV-0118 kubernetes/app/media-stack/qbittorrent/deployment.yml
 # Fluent Bit DaemonSet requires UID 0 and read-only /var/log hostPath mounts to tail kubelet pod logs
 KSV-0012 kubernetes/core/logging/fluent-bit.yml
 KSV-0023 kubernetes/core/logging/fluent-bit.yml
+
+# Jellydash Apache entrypoint starts as UID 0 before dropping workers to www-data via gosu
+KSV-0012 kubernetes/app/media-stack/jellydash/deployment.yml
+KSV-0022 kubernetes/app/media-stack/jellydash/deployment.yml

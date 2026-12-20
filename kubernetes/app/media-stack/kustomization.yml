@@ -22,6 +22,9 @@ resources:
   - bazarr/pvc.yml
   - bazarr/deployment.yml
   - bazarr/service.yml
+  - jellydash/pvc.yml
+  - jellydash/deployment.yml
+  - jellydash/service.yml
   - flaresolverr/deployment.yml
   - flaresolverr/service.yml
   - media-mover/configmap.yml
