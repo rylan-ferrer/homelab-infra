@@ -1,0 +1,127 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: arr-mediamanagement-config
+  namespace: media
+  labels:
+    app: arr-mediamanagement-config
+    app.kubernetes.io/part-of: media-stack
+spec:
+  ttlSecondsAfterFinished: 300
+  backoffLimit: 3
+  activeDeadlineSeconds: 600
+  template:
+    metadata:
+      labels:
+        app: arr-mediamanagement-config
+        app.kubernetes.io/part-of: media-stack
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: configure-arr
+          image: python:3.12.9-alpine3.21
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: RADARR_URL
+              value: http://radarr-svc.media.svc.cluster.local
+            - name: SONARR_URL
+              value: http://sonarr-svc.media.svc.cluster.local
+            - name: RADARR_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: media-mover-secrets
+                  key: RADARR_API_KEY
+            - name: SONARR_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: media-mover-secrets
+                  key: SONARR_API_KEY
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+            capabilities:
+              drop:
+                - ALL
+          command:
+            - python3
+            - -B
+            - -u
+            - -c
+            - |
+              import json, os, sys, time, urllib.error, urllib.request
+
+              TARGETS = [
+                  (
+                      "Radarr",
+                      os.environ["RADARR_URL"].rstrip("/"),
+                      os.environ["RADARR_API_KEY"].strip(),
+                      "autoUnmonitorPreviouslyDownloadedMovies",
+                  ),
+                  (
+                      "Sonarr",
+                      os.environ["SONARR_URL"].rstrip("/"),
+                      os.environ["SONARR_API_KEY"].strip(),
+                      "autoUnmonitorPreviouslyDownloadedEpisodes",
+                  ),
+              ]
+
+              def api_call(url, api_key, method="GET", payload=None):
+                  headers = {"X-Api-Key": api_key, "Accept": "application/json"}
+                  data = None
+                  if payload is not None:
+                      data = json.dumps(payload).encode("utf-8")
+                      headers["Content-Type"] = "application/json"
+                  req = urllib.request.Request(url, data=data, headers=headers, method=method)
+                  with urllib.request.urlopen(req, timeout=15) as resp:
+                      return json.loads(resp.read().decode("utf-8"))
+
+              def wait_ready(name, base_url, api_key, timeout_sec=300):
+                  deadline = time.monotonic() + timeout_sec
+                  last_err = None
+                  while time.monotonic() < deadline:
+                      try:
+                          st = api_call(f"{base_url}/api/v3/system/status", api_key)
+                          print(f"{name}: ready (version {st.get('version')})")
+                          return
+                      except Exception as exc:
+                          last_err = exc
+                          time.sleep(5)
+                  raise RuntimeError(f"{name}: timed out waiting for /api/v3/system/status: {last_err}")
+
+              for name, base_url, api_key, field in TARGETS:
+                  if not api_key:
+                      raise RuntimeError(f"{name}: API key is empty")
+                  wait_ready(name, base_url, api_key)
+                  cfg = api_call(f"{base_url}/api/v3/config/mediamanagement", api_key)
+                  if field not in cfg:
+                      raise RuntimeError(f"{name}: expected field '{field}' not found in mediamanagement config")
+                  if cfg.get(field) is True:
+                      print(f"{name}: {field} is already true (unchanged)")
+                      continue
+                  cfg[field] = True
+                  cfg_id = cfg["id"]
+                  api_call(f"{base_url}/api/v3/config/mediamanagement/{cfg_id}", api_key, method="PUT", payload=cfg)
+                  verified = api_call(f"{base_url}/api/v3/config/mediamanagement", api_key)
+                  if verified.get(field) is not True:
+                      raise RuntimeError(f"{name}: verification failed, {field}={verified.get(field)!r}")
+                  print(f"{name}: updated {field} -> true and verified")

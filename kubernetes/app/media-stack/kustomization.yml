@@ -30,4 +30,5 @@ resources:
   - media-mover/configmap.yml
   - media-mover/deployment.yml
   - media-mover/service.yml
+  - arr-config-job.yml
   - backup-cronjob.yml
