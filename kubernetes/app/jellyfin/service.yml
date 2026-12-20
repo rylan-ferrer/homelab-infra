@@ -15,6 +15,10 @@ spec:
       targetPort: 8096
       name: http
       protocol: TCP
+    - port: 8096
+      targetPort: 8096
+      name: http-alt
+      protocol: TCP
     - port: 8920
       targetPort: 8920
       name: https
