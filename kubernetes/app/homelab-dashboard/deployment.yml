@@ -67,6 +67,10 @@ spec:
               value: "/mnt/nfs-media"
             - name: NFS_MEDIA_EXPORT_PREFIX
               value: "/srv/nfs/jellyfin-media"
+            - name: NFS_MEDIA_2_INSPECT_ROOT
+              value: "/mnt/nfs-media-2"
+            - name: NFS_MEDIA_2_EXPORT_PREFIX
+              value: "/srv/nfs/jellyfin-media-2"
             - name: PROMETHEUS_URL
               value: "http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090"
             - name: TZ
@@ -123,6 +127,9 @@ spec:
             - name: nfs-media-readonly
               mountPath: /mnt/nfs-media
               readOnly: true
+            - name: nfs-media-2-readonly
+              mountPath: /mnt/nfs-media-2
+              readOnly: true
             - name: kube-api-access
               mountPath: /var/run/secrets/kubernetes.io/serviceaccount
               readOnly: true
@@ -146,6 +153,10 @@ spec:
         - name: nfs-media-readonly
           persistentVolumeClaim:
             claimName: homelab-dashboard-nfs-media-inspector-pvc
+            readOnly: true
+        - name: nfs-media-2-readonly
+          persistentVolumeClaim:
+            claimName: homelab-dashboard-nfs-media-2-inspector-pvc
             readOnly: true
         - name: kube-api-access
           projected:

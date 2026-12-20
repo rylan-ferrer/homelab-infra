@@ -45,9 +45,9 @@ spec:
             - name: STAGING_COMPLETE_DIR
               value: /staging/complete
             - name: MEDIA_COMPLETE_DIR
-              value: /media/torrents/complete
+              value: /media2/torrents/complete
             - name: MEDIA_TMP_DIR
-              value: /media/torrents/.mover-tmp
+              value: /media2/torrents/.mover-tmp
             - name: JELLYFIN_URL
               value: http://jellyfin-svc.default.svc.cluster.local
             - name: PROMETHEUS_URL
@@ -70,6 +70,16 @@ spec:
               value: http://radarr-svc.media.svc.cluster.local
             - name: SONARR_URL
               value: http://sonarr-svc.media.svc.cluster.local
+            - name: SEERR_URL
+              value: http://seerr-svc.media.svc.cluster.local
+            - name: AUTO_ROOT_SWITCH_ENABLED
+              value: "true"
+            - name: AUTO_ROOT_CHECK_SEC
+              value: "60"
+            - name: AUTO_ROOT_MIN_FREE_GB
+              value: "25"
+            - name: AUTO_ROOT_SWITCH_MARGIN_GB
+              value: "100"
             - name: STATUS_PORT
               value: "8080"
           envFrom:
@@ -120,6 +130,8 @@ spec:
               mountPath: /staging
             - name: media
               mountPath: /media
+            - name: media2
+              mountPath: /media2
             - name: tmp
               mountPath: /tmp
       volumes:
@@ -133,6 +145,9 @@ spec:
         - name: media
           persistentVolumeClaim:
             claimName: media-nfs-pvc
+        - name: media2
+          persistentVolumeClaim:
+            claimName: media-nfs-2-pvc
         - name: tmp
           emptyDir:
             sizeLimit: 64Mi

@@ -1419,6 +1419,13 @@ data:
           const queued = Array.isArray(mm.queued_items) ? mm.queued_items : [];
           const cur = mm.current_transfer || null;
           const reachable = Boolean(mm.reachable);
+          const ar = mm.auto_router || null;
+          const destDir = mm.dest_dir || "";
+          const destLabel = (ar && ar.active_pool === "node3") || destDir.startsWith("/media2")
+            ? "node3 HDD (/media2)"
+            : ((ar && ar.active_pool === "node4") || destDir.startsWith("/media") ? "node4 HDD (/media)" : "node3 HDD (/media2)");
+          const destNode = destLabel.split(" ")[0];
+          const routeChipText = ar && ar.enabled ? `Auto-Route → ${destLabel}` : `→ ${destLabel}`;
 
           if (compact) {
             if (!reachable || (!cur && queued.length === 0)) return "";
@@ -1436,13 +1443,13 @@ data:
             }
             const summaryText = cur
               ? `${escapeHtml(cur.name)} — ${formatBytes(cur.bytes_done)} / ${formatBytes(cur.bytes_total)}`
-              : `${queued.length} release${queued.length === 1 ? "" : "s"} waiting in SSD staging for HDD transfer`;
+              : `${queued.length} release${queued.length === 1 ? "" : "s"} waiting in SSD staging for ${escapeHtml(destLabel)}`;
             const pct = cur && cur.pct != null ? Math.min(100, Math.max(1, cur.pct)) : 0;
             return `
               <div class="summary-banner" data-goto-tab="storage" style="cursor:pointer;margin-bottom:0.25rem;" title="Click to view full transfer queue in Storage">
                 <div class="banner-top">
                   <div class="banner-title">
-                    <span>Media Staging → HDD Queue</span>
+                    <span>Media Staging → ${escapeHtml(destLabel)}</span>
                     <span class="badge ${badgeClass}"><span class="badge-dot"></span>${escapeHtml(badgeText)}</span>
                   </div>
                   <div class="banner-metrics">
@@ -1462,7 +1469,7 @@ data:
             badgeText = "Unreachable";
           } else if (mm.state === "moving") {
             badgeClass = "online";
-            badgeText = "Moving to HDD";
+            badgeText = `Moving to ${destNode}`;
           } else if (mm.state === "waiting_cooldown") {
             badgeClass = "pve";
             badgeText = `Cooldown ${mm.idle_seconds ?? 0}s / ${mm.idle_cooldown_sec ?? 300}s`;
@@ -1582,7 +1589,7 @@ data:
                 </div>
               `;
             } else if (!cur) {
-              bodyHtml += `<div style="font-size:0.78rem;color:var(--text-muted);padding:0.2rem 0;">Staging queue empty — no completed downloads waiting to transfer to HDD.</div>`;
+              bodyHtml += `<div style="font-size:0.78rem;color:var(--text-muted);padding:0.2rem 0;">Staging queue empty — no completed downloads waiting to transfer to ${escapeHtml(destLabel)}.</div>`;
             }
           }
 
@@ -1597,6 +1604,24 @@ data:
             </div>`;
           }
 
+          let autoRouteBar = "";
+          if (ar && ar.enabled) {
+            const radDir = ar.active_radarr_dir || "—";
+            const sonDir = ar.active_sonarr_dir || "—";
+            const floorGb = ar.min_free_gb ?? 25;
+            const marginGb = ar.switch_margin_gb ?? 100;
+            const seerrBadge = ar.seerr_ok
+              ? `<span class="badge online"><span class="badge-dot"></span>Seerr Synced</span>`
+              : `<span class="badge degraded"><span class="badge-dot"></span>Seerr Error</span>`;
+            autoRouteBar = `<div style="font-size:0.72rem;color:var(--text-muted);padding-top:0.45rem;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;">
+              <span>Seerr defaults: <span class="mono" style="color:var(--text-secondary);">${escapeHtml(radDir)}</span> · <span class="mono" style="color:var(--text-secondary);">${escapeHtml(sonDir)}</span></span>
+              <span style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
+                <span class="mono">floor ${escapeHtml(String(floorGb))} GiB · margin +${escapeHtml(String(marginGb))} GiB</span>
+                ${seerrBadge}
+              </span>
+            </div>`;
+          }
+
           return `
             <div class="summary-banner" style="display:flex;flex-direction:column;gap:0.75rem;">
               <div class="banner-top">
@@ -1606,11 +1631,13 @@ data:
                 </div>
                 <div class="banner-metrics">
                   ${jfPill}
+                  <span class="chip">${escapeHtml(routeChipText)}</span>
                   <span class="chip">${escapeHtml(stagingText)}</span>
                   <span class="chip">${escapeHtml(bwText)}</span>
                 </div>
               </div>
               ${bodyHtml}
+              ${autoRouteBar}
               ${footerHtml}
             </div>
           `;
@@ -1725,6 +1752,13 @@ data:
             const uiBtn = h.uiUrl
               ? `<a class="btn-secondary mono" style="height:26px;padding:0 0.5rem;font-size:0.7rem;" href="${escapeHtml(h.uiUrl)}" target="_blank" rel="noopener noreferrer">UI :8006 ↗</a>`
               : "";
+            const hostNfsBars = (clusterState.nfsPools || [])
+              .filter((p) => p.server && p.server === h.ip)
+              .map((p) => {
+                const txt = `${formatBytes(p.usedBytes)} / ${formatBytes(p.totalBytes)} (${p.usedPercent ?? 0}%)`;
+                return renderMetricBar(p.label || p.exportPath, txt, p.usedPercent);
+              })
+              .join("");
 
             return `
               <div class="node-card">
@@ -1745,6 +1779,7 @@ data:
                   ${renderMetricBar("RAM", memText, h.memPercent)}
                   ${renderMetricBar("Root (local)", rootText, h.rootDiskPercent)}
                   ${renderMetricBar("Thin Pool (local-lvm)", lvmText, h.lvmPercent)}
+                  ${hostNfsBars}
                 </div>
                 <div style="display:flex;flex-direction:column;gap:0.4rem;padding-top:0.5rem;border-top:1px solid var(--border);">
                   <div class="node-submeta">

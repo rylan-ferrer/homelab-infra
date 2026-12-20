@@ -38,6 +38,43 @@ spec:
 apiVersion: v1
 kind: PersistentVolume
 metadata:
+  name: media-nfs-2-pv
+spec:
+  capacity:
+    storage: 1800Gi
+  volumeMode: Filesystem
+  accessModes:
+    - ReadWriteMany
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: media-nfs-2
+  mountOptions:
+    - nfsvers=4.2
+    - hard
+    - noatime
+    - rsize=1048576
+    - wsize=1048576
+    - nconnect=4
+  nfs:
+    server: 192.168.0.200
+    path: /srv/nfs/jellyfin-media-2
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: media-nfs-2-pvc
+  namespace: media
+spec:
+  storageClassName: media-nfs-2
+  volumeName: media-nfs-2-pv
+  accessModes:
+    - ReadWriteMany
+  resources:
+    requests:
+      storage: 1800Gi
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
   name: media-staging-pv
 spec:
   capacity:

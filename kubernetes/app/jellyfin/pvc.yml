@@ -56,3 +56,18 @@ spec:
   resources:
     requests:
       storage: 600Gi
+---
+# Secondary media library on the node3 pooled 2x1TB HDD NFS volume.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: jellyfin-media-2-pvc
+  namespace: default
+spec:
+  storageClassName: jellyfin-media-2
+  volumeName: jellyfin-media-2-pv
+  accessModes:
+    - ReadWriteMany
+  resources:
+    requests:
+      storage: 1800Gi

@@ -34,12 +34,15 @@ data:
     STATIC_DIR = os.environ.get("STATIC_DIR", "/app/static")
     NFS_MEDIA_INSPECT_ROOT = os.environ.get("NFS_MEDIA_INSPECT_ROOT", "/mnt/nfs-media")
     NFS_MEDIA_EXPORT_PREFIX = os.environ.get("NFS_MEDIA_EXPORT_PREFIX", "/srv/nfs/jellyfin-media")
+    NFS_MEDIA_2_INSPECT_ROOT = os.environ.get("NFS_MEDIA_2_INSPECT_ROOT", "/mnt/nfs-media-2")
+    NFS_MEDIA_2_EXPORT_PREFIX = os.environ.get("NFS_MEDIA_2_EXPORT_PREFIX", "/srv/nfs/jellyfin-media-2")
     NFS_SSD_CONFIG_ROOT = os.environ.get("NFS_SSD_CONFIG_ROOT", "/mnt/nfs-ssd-config")
     NFS_SSD_CONFIG_PREFIX = os.environ.get("NFS_SSD_CONFIG_PREFIX", "/srv/nfs/k8s-config")
     NFS_STAGING_ROOT = os.environ.get("NFS_STAGING_ROOT", "/mnt/nfs-media-staging")
     NFS_STAGING_PREFIX = os.environ.get("NFS_STAGING_PREFIX", "/srv/nfs/media-staging")
     NFS_INSPECT_MOUNTS = [
         (NFS_MEDIA_EXPORT_PREFIX.rstrip("/"), NFS_MEDIA_INSPECT_ROOT, "Media Library NFS Pool (node4 HDD)", "192.168.0.202"),
+        (NFS_MEDIA_2_EXPORT_PREFIX.rstrip("/"), NFS_MEDIA_2_INSPECT_ROOT, "Media Library NFS Pool 2 (node3 HDD)", "192.168.0.200"),
         (NFS_SSD_CONFIG_PREFIX.rstrip("/"), NFS_SSD_CONFIG_ROOT, "SSD App Config Pool (node1 SSD)", "192.168.0.203"),
         (NFS_STAGING_PREFIX.rstrip("/"), NFS_STAGING_ROOT, "SSD Media Staging Pool (node1 SSD)", "192.168.0.203"),
     ]
@@ -56,14 +59,20 @@ data:
     DASHBOARD_SELF_PVCS = {
         ("homelab-dashboard", "homelab-dashboard-nfs-inspector-pvc"),
         ("homelab-dashboard", "homelab-dashboard-nfs-media-inspector-pvc"),
+        ("homelab-dashboard", "homelab-dashboard-nfs-media-2-inspector-pvc"),
         ("homelab-dashboard", "homelab-dashboard-nfs-ssd-config-inspector-pvc"),
         ("homelab-dashboard", "homelab-dashboard-nfs-staging-inspector-pvc"),
+    }
+
+    SHARED_PVC_OVERRIDES = {
+        ("media", "media-nfs-pvc"): ("Media Stack · node4", "jellyfin", "#10b981"),
+        ("media", "media-nfs-2-pvc"): ("Media Stack · node3", "jellyfin", "#10b981"),
     }
 
     PROXMOX_KNOWN_HOSTS = {
         "node1": {"ip": "192.168.0.203", "role": "Hypervisor · Tailscale Router", "dns": "https://proxmox.internal:8006"},
         "node2": {"ip": "192.168.0.201", "role": "Hypervisor Node", "dns": None},
-        "node3": {"ip": "192.168.0.200", "role": "Hypervisor Node", "dns": None},
+        "node3": {"ip": "192.168.0.200", "role": "Hypervisor · NFS Storage Server", "dns": None},
         "node4": {"ip": "192.168.0.202", "role": "Hypervisor · NFS Storage Server", "dns": None},
     }
 
@@ -339,7 +348,7 @@ data:
         "media/media-mover-svc": {
             "title": "Media Mover",
             "subtitle": "SSD Staging → HDD Queue",
-            "description": "Jellyfin-aware mover that transfers completed downloads from node1 SSD staging to the node4 HDD pool when idle.",
+            "description": "Jellyfin-aware mover that transfers completed downloads from node1 SSD staging to the node3 HDD pool (/media2) when idle.",
             "category": "media",
             "icon": "cube",
             "accent": "#10b981",
@@ -1413,6 +1422,8 @@ data:
             app_accent = "#6366f1"
 
             for pod_info in mounted_pods:
+                if (ns, pvc_name) in SHARED_PVC_OVERRIDES:
+                    break
                 for s_id, s_ns, s_sel, s_title, s_icon, s_accent in service_selectors:
                     if s_ns == ns and selector_matches(s_sel, pod_info["labels"]):
                         matched_svc_id = s_id
@@ -1423,7 +1434,9 @@ data:
                 if matched_svc_id:
                     break
 
-            if not matched_svc_id:
+            if (ns, pvc_name) in SHARED_PVC_OVERRIDES:
+                app_title, app_icon, app_accent = SHARED_PVC_OVERRIDES[(ns, pvc_name)]
+            elif not matched_svc_id:
                 pvc_low = pvc_name.lower()
                 for s in discovered:
                     if s["namespace"] == ns and (

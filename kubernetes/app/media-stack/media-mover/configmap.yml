@@ -66,6 +66,32 @@ data:
     RADARR_API_KEY = os.environ.get("RADARR_API_KEY", "").strip()
     SONARR_URL = os.environ.get("SONARR_URL", "http://sonarr-svc.media.svc.cluster.local").rstrip("/")
     SONARR_API_KEY = os.environ.get("SONARR_API_KEY", "").strip()
+    SEERR_URL = os.environ.get("SEERR_URL", "http://seerr-svc.media.svc.cluster.local").rstrip("/")
+    SEERR_API_KEY = os.environ.get("SEERR_API_KEY", "").strip()
+
+    AUTO_ROOT_SWITCH_ENABLED = os.environ.get("AUTO_ROOT_SWITCH_ENABLED", "true").lower() in ("1", "true", "yes")
+    AUTO_ROOT_CHECK_SEC = int(os.environ.get("AUTO_ROOT_CHECK_SEC", "60"))
+    AUTO_ROOT_MIN_FREE_GB = float(os.environ.get("AUTO_ROOT_MIN_FREE_GB", "25"))
+    AUTO_ROOT_SWITCH_MARGIN_GB = float(os.environ.get("AUTO_ROOT_SWITCH_MARGIN_GB", "100"))
+
+    MEDIA_POOLS = {
+        "node4": {
+            "name": "node4",
+            "root": "/media",
+            "movies": "/media/movies",
+            "tv": "/media/tv",
+            "complete": "/media/torrents/complete",
+            "tmp": "/media/torrents/.mover-tmp",
+        },
+        "node3": {
+            "name": "node3",
+            "root": "/media2",
+            "movies": "/media2/movies",
+            "tv": "/media2/tv",
+            "complete": "/media2/torrents/complete",
+            "tmp": "/media2/torrents/.mover-tmp",
+        },
+    }
 
     STATUS_PORT = int(os.environ.get("STATUS_PORT", "8080"))
 
@@ -97,6 +123,7 @@ data:
         "idle_seconds": 0,
         "idle_cooldown_sec": IDLE_COOLDOWN_SEC,
         "bw_limit_mbps": BW_LIMIT_BYTES_PER_SEC / (1024 * 1024),
+        "dest_dir": MEDIA_COMPLETE_DIR,
         "staging_used_pct": None,
         "staging_free_gb": None,
         "queued_items": [],
@@ -104,6 +131,19 @@ data:
         "last_moved": None,
         "last_error": None,
         "busy_reason": None,
+        "auto_router": {
+            "enabled": AUTO_ROOT_SWITCH_ENABLED,
+            "active_pool": "node3" if MEDIA_COMPLETE_DIR.startswith("/media2") else "node4",
+            "active_radarr_dir": None,
+            "active_sonarr_dir": None,
+            "min_free_gb": AUTO_ROOT_MIN_FREE_GB,
+            "switch_margin_gb": AUTO_ROOT_SWITCH_MARGIN_GB,
+            "pools": {},
+            "seerr_ok": False,
+            "last_checked": None,
+            "last_switched": None,
+            "last_error": None,
+        },
     }
 
 
@@ -151,26 +191,195 @@ data:
         log(f"Status HTTP server listening on :{STATUS_PORT} (/healthz, /status)")
 
 
-    def load_state() -> dict:
+    def state_file_for(tmp_dir: str) -> str:
+        return os.path.join(tmp_dir, ".state.json")
+
+
+    def load_state(tmp_dir: str) -> dict:
+        sf = state_file_for(tmp_dir)
         try:
-            with open(STATE_FILE, "r", encoding="utf-8") as f:
+            with open(sf, "r", encoding="utf-8") as f:
                 data = json.load(f)
                 return data if isinstance(data, dict) else {}
         except FileNotFoundError:
             return {}
         except Exception as exc:
-            log(f"Warning: could not read state file {STATE_FILE}: {exc}")
+            log(f"Warning: could not read state file {sf}: {exc}")
             return {}
 
 
-    def save_state(state: dict):
-        os.makedirs(MEDIA_TMP_DIR, exist_ok=True)
-        tmp = STATE_FILE + ".tmp"
+    def save_state(state: dict, tmp_dir: str):
+        os.makedirs(tmp_dir, exist_ok=True)
+        sf = state_file_for(tmp_dir)
+        tmp = sf + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(state, f, indent=2)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp, STATE_FILE)
+        os.replace(tmp, sf)
+
+
+    def measure_media_pools() -> dict:
+        stats = {}
+        for name, pool in MEDIA_POOLS.items():
+            try:
+                if not (os.path.isdir(pool["movies"]) and os.path.isdir(pool["tv"])):
+                    continue
+                du = shutil.disk_usage(pool["root"])
+                if du.total <= 0:
+                    continue
+                stats[name] = {
+                    "path": pool["root"],
+                    "free_gb": round(du.free / (1024 ** 3), 2),
+                    "total_gb": round(du.total / (1024 ** 3), 2),
+                    "used_pct": round((du.used / du.total) * 100.0, 1),
+                }
+            except OSError as exc:
+                log(f"Warning: disk_usage failed on pool {name} ({pool['root']}): {exc}")
+        return stats
+
+
+    def pool_from_dir(path: str):
+        if not path:
+            return None
+        if path == "/media2" or path.startswith("/media2/"):
+            return "node3"
+        if path == "/media" or path.startswith("/media/"):
+            return "node4"
+        return None
+
+
+    def seerr_request(path: str, method: str = "GET", payload=None):
+        headers = {"X-Api-Key": SEERR_API_KEY, "Accept": "application/json"}
+        body = None
+        if payload is not None:
+            body = json.dumps(payload).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        req = urllib.request.Request(f"{SEERR_URL}{path}", data=body, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                raw = resp.read().decode("utf-8")
+                return json.loads(raw) if raw else None
+        except urllib.error.HTTPError as exc:
+            err_body = ""
+            try:
+                err_body = exc.read().decode("utf-8", errors="replace").strip()[:300]
+            except Exception:
+                pass
+            if err_body:
+                raise RuntimeError(f"HTTP {exc.code} {exc.reason}: {err_body}") from exc
+            raise
+
+
+    def choose_pool(current_pool: str, pool_stats: dict) -> str:
+        if not pool_stats:
+            return current_pool
+        best_name, best_info = max(pool_stats.items(), key=lambda kv: kv[1]["free_gb"])
+        best_free = best_info["free_gb"]
+        if current_pool not in pool_stats:
+            return best_name
+        if best_name == current_pool:
+            return current_pool
+        cur_free = pool_stats[current_pool]["free_gb"]
+        if cur_free < AUTO_ROOT_MIN_FREE_GB and best_free > cur_free:
+            return best_name
+        if (best_free - cur_free) >= AUTO_ROOT_SWITCH_MARGIN_GB:
+            return best_name
+        return current_pool
+
+
+    def reconcile_storage_routing(current_pool: str) -> str:
+        pool_stats = measure_media_pools()
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with status_lock:
+            prev_ar = dict(status_data.get("auto_router") or {})
+        ar = {
+            "enabled": AUTO_ROOT_SWITCH_ENABLED,
+            "active_pool": current_pool,
+            "active_radarr_dir": prev_ar.get("active_radarr_dir"),
+            "active_sonarr_dir": prev_ar.get("active_sonarr_dir"),
+            "min_free_gb": AUTO_ROOT_MIN_FREE_GB,
+            "switch_margin_gb": AUTO_ROOT_SWITCH_MARGIN_GB,
+            "pools": pool_stats,
+            "seerr_ok": False,
+            "last_checked": now_iso,
+            "last_switched": prev_ar.get("last_switched"),
+            "last_error": None,
+        }
+
+        if not AUTO_ROOT_SWITCH_ENABLED:
+            update_status(auto_router=ar, dest_dir=MEDIA_POOLS[current_pool]["complete"])
+            return current_pool
+
+        detected_pool = None
+        seerr_servers = {}
+        if not SEERR_API_KEY:
+            ar["last_error"] = "SEERR_API_KEY not set"
+        else:
+            try:
+                for ep in ("radarr", "sonarr"):
+                    servers = seerr_request(f"/api/v1/settings/{ep}") or []
+                    if servers:
+                        entry = next((s for s in servers if s.get("isDefault") and not s.get("is4k")), servers[0])
+                        seerr_servers[ep] = entry
+                        if ep == "radarr":
+                            detected_pool = pool_from_dir(entry.get("activeDirectory", ""))
+                            ar["active_radarr_dir"] = entry.get("activeDirectory")
+                        else:
+                            ar["active_sonarr_dir"] = entry.get("activeDirectory")
+                ar["seerr_ok"] = True
+            except Exception as exc:
+                msg = f"Seerr GET error: {exc}"
+                log(f"Warning: {msg}")
+                ar["last_error"] = msg
+
+        base_pool = detected_pool or current_pool
+        target_pool = choose_pool(base_pool, pool_stats)
+        switched = False
+
+        if ar["seerr_ok"]:
+            for ep, media_key in (("radarr", "movies"), ("sonarr", "tv")):
+                entry = seerr_servers.get(ep)
+                if not entry:
+                    continue
+                desired_dir = MEDIA_POOLS[target_pool][media_key]
+                if not os.path.isdir(desired_dir):
+                    ar["last_error"] = f"Target dir missing: {desired_dir}"
+                    continue
+                if not entry.get("apiKey"):
+                    ar["last_error"] = f"Seerr {ep} entry missing apiKey; refusing PUT"
+                    continue
+                if entry.get("activeDirectory") != desired_dir:
+                    old_dir = entry.get("activeDirectory")
+                    updated = dict(entry)
+                    updated.pop("id", None)
+                    updated["activeDirectory"] = desired_dir
+                    try:
+                        seerr_request(f"/api/v1/settings/{ep}/{entry['id']}", method="PUT", payload=updated)
+                        log(f"Auto-router: switched Seerr {ep} activeDirectory {old_dir} -> {desired_dir}")
+                        if ep == "radarr":
+                            ar["active_radarr_dir"] = desired_dir
+                        else:
+                            ar["active_sonarr_dir"] = desired_dir
+                        switched = True
+                    except Exception as exc:
+                        msg = f"Seerr PUT {ep} error: {exc}"
+                        log(f"Warning: {msg}")
+                        ar["last_error"] = msg
+                        ar["seerr_ok"] = False
+
+        if target_pool != current_pool:
+            old_free = pool_stats.get(current_pool, {}).get("free_gb")
+            new_free = pool_stats.get(target_pool, {}).get("free_gb")
+            log(f"Auto-router: active pool {current_pool} ({old_free} GiB free) -> {target_pool} ({new_free} GiB free)")
+            switched = True
+
+        ar["active_pool"] = target_pool
+        if switched:
+            ar["last_switched"] = now_iso
+
+        update_status(auto_router=ar, dest_dir=MEDIA_POOLS[target_pool]["complete"])
+        return target_pool
 
 
     def update_staging_disk_stats():
@@ -427,14 +636,15 @@ data:
         return candidates
 
 
-    def cleanup_stale_tmp(state: dict):
-        if not os.path.isdir(MEDIA_TMP_DIR):
+    def cleanup_stale_tmp(tmp_dir: str):
+        if not os.path.isdir(tmp_dir):
             return
+        state = load_state(tmp_dir)
         now = time.time()
         changed = False
         for key in list(state.keys()):
             src_candidate = os.path.join(STAGING_COMPLETE_DIR, key)
-            tmp_candidate = os.path.join(MEDIA_TMP_DIR, key)
+            tmp_candidate = os.path.join(tmp_dir, key)
             if not os.path.exists(src_candidate):
                 try:
                     if os.path.exists(tmp_candidate) and (now - os.path.getmtime(tmp_candidate) > STALE_TMP_SEC):
@@ -446,7 +656,34 @@ data:
                 except OSError:
                     pass
         if changed:
-            save_state(state)
+            save_state(state, tmp_dir)
+
+
+    def pick_transfer_pool(cand: dict, active_pool: str) -> str:
+        """Keep resuming a release on the pool where partial progress already lives."""
+        cat = cand["category"]
+        for name, pool in MEDIA_POOLS.items():
+            tmp_dir = pool["tmp"]
+            if not os.path.isdir(tmp_dir):
+                continue
+            pstate = load_state(tmp_dir)
+            if not pstate:
+                continue
+            tmp_base = os.path.join(tmp_dir, cat) if cat else tmp_dir
+            for rel_path, _, src_size, src_mtime_ns in cand["files"]:
+                state_key = os.path.join(cat, rel_path) if cat else rel_path
+                rec = pstate.get(state_key)
+                tmp_file = os.path.join(tmp_base, rel_path)
+                if (
+                    rec
+                    and rec.get("src_size") == src_size
+                    and rec.get("src_mtime_ns") == src_mtime_ns
+                    and os.path.isfile(tmp_file)
+                ):
+                    if name != active_pool:
+                        log(f"Resuming {cat + '/' if cat else ''}{cand['name']} on existing pool {name}")
+                    return name
+        return active_pool
 
 
     def remove_path(path: str):
@@ -456,18 +693,24 @@ data:
             os.remove(path)
 
 
-    def move_candidate(cand: dict, state: dict):
+    def move_candidate(cand: dict, active_pool: str):
         """
-        Copy cand into MEDIA_TMP_DIR with rate limiting & mid-file pre-emption.
+        Copy cand into the target pool's tmp dir with rate limiting & mid-file pre-emption.
         Returns "moved", "preempted", or "skipped".
         """
+        target_pool = pick_transfer_pool(cand, active_pool)
+        pool_cfg = MEDIA_POOLS[target_pool]
+        pool_tmp_dir = pool_cfg["tmp"]
+        pool_complete_dir = pool_cfg["complete"]
+        state = load_state(pool_tmp_dir)
+
         cat = cand["category"]
         name = cand["name"]
         src_path = cand["src_path"]
         total_bytes = cand["total_bytes"]
 
-        tmp_base = os.path.join(MEDIA_TMP_DIR, cat) if cat else MEDIA_TMP_DIR
-        dst_base = os.path.join(MEDIA_COMPLETE_DIR, cat) if cat else MEDIA_COMPLETE_DIR
+        tmp_base = os.path.join(pool_tmp_dir, cat) if cat else pool_tmp_dir
+        dst_base = os.path.join(pool_complete_dir, cat) if cat else pool_complete_dir
         tmp_item_path = os.path.join(tmp_base, name)
         dst_item_path = os.path.join(dst_base, name)
         os.makedirs(tmp_base, exist_ok=True)
@@ -517,7 +760,7 @@ data:
 
             os.makedirs(os.path.dirname(tmp_file), exist_ok=True)
             state[state_key] = {"src_size": src_size, "src_mtime_ns": src_mtime_ns}
-            save_state(state)
+            save_state(state, pool_tmp_dir)
 
             mode = "r+b" if resume_offset > 0 else "wb"
             with open(src_file, "rb") as fsrc, open(tmp_file, mode) as fdst:
@@ -590,7 +833,7 @@ data:
 
         for state_key, *_ in file_plan:
             state.pop(state_key, None)
-        save_state(state)
+        save_state(state, pool_tmp_dir)
 
         if cat in ("movies", "tv"):
             trigger_arr_scan(cat, dst_item_path, cand.get("torrent_hash", ""))
@@ -621,22 +864,30 @@ data:
         qbt = QbtClient()
         idle_since = None
         last_cleanup = 0.0
+        last_route_check = 0.0
+        active_pool = "node3" if MEDIA_COMPLETE_DIR.startswith("/media2") else "node4"
 
         log(
-            f"media-mover started: {STAGING_COMPLETE_DIR} -> {MEDIA_COMPLETE_DIR} "
+            f"media-mover started: {STAGING_COMPLETE_DIR} -> {MEDIA_POOLS[active_pool]['complete']} "
             f"(bw={BW_LIMIT_BYTES_PER_SEC / (1024 * 1024):.0f} MiB/s, "
             f"cooldown={IDLE_COOLDOWN_SEC}s, check={CHECK_INTERVAL_SEC}s, "
-            f"io_thresh={JELLYFIN_IO_THRESHOLD_BPS / 1024:.0f} KiB/s)"
+            f"io_thresh={JELLYFIN_IO_THRESHOLD_BPS / 1024:.0f} KiB/s, "
+            f"auto_route={AUTO_ROOT_SWITCH_ENABLED}, floor={AUTO_ROOT_MIN_FREE_GB} GiB, margin={AUTO_ROOT_SWITCH_MARGIN_GB} GiB)"
         )
 
         while not stop_event.is_set():
             try:
-                os.makedirs(MEDIA_COMPLETE_DIR, exist_ok=True)
-                os.makedirs(MEDIA_TMP_DIR, exist_ok=True)
-                state = load_state()
+                if time.monotonic() - last_route_check >= AUTO_ROOT_CHECK_SEC or last_route_check == 0.0:
+                    active_pool = reconcile_storage_routing(active_pool)
+                    last_route_check = time.monotonic()
+
+                cur_pool_cfg = MEDIA_POOLS[active_pool]
+                os.makedirs(cur_pool_cfg["complete"], exist_ok=True)
+                os.makedirs(cur_pool_cfg["tmp"], exist_ok=True)
 
                 if time.monotonic() - last_cleanup > 3600:
-                    cleanup_stale_tmp(state)
+                    for p in MEDIA_POOLS.values():
+                        cleanup_stale_tmp(p["tmp"])
                     last_cleanup = time.monotonic()
 
                 update_staging_disk_stats()
@@ -673,7 +924,7 @@ data:
                 elif idle_elapsed < IDLE_COOLDOWN_SEC:
                     update_status(state="waiting_cooldown", current_transfer=None)
                 else:
-                    result = move_candidate(candidates[0], state)
+                    result = move_candidate(candidates[0], active_pool)
                     if result == "preempted":
                         idle_since = None
                         update_status(state="preempted", idle_seconds=0)

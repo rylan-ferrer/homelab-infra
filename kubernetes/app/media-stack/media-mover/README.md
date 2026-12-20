@@ -17,6 +17,7 @@ kubectl create secret generic media-mover-secrets \
   --from-literal=JELLYFIN_API_KEY='<jellyfin-api-key>' \
   --from-literal=RADARR_API_KEY='<radarr-api-key>' \
   --from-literal=SONARR_API_KEY='<sonarr-api-key>' \
+  --from-literal=SEERR_API_KEY='<seerr-api-key>' \
   --from-literal=QBT_USER='<qbt-username>' \
   --from-literal=QBT_PASSWORD='<qbt-password>'
 ```
@@ -31,6 +32,11 @@ kubectl create secret generic media-mover-secrets \
 | `JELLYFIN_IO_THRESHOLD_BPS` | `262144` | Combined Jellyfin RX+TX threshold (bytes/s) |
 | `POLL_INTERVAL_SEC` | `30` | Idle loop polling interval |
 | `MIN_FILE_AGE_SEC` | `30` | Minimum file mtime age before moving |
+| `SEERR_URL` | `http://seerr-svc.media.svc.cluster.local` | Seerr API URL for automatic root-folder switching |
+| `AUTO_ROOT_SWITCH_ENABLED` | `true` | Auto-route Seerr default root folders & next transfer between `node4` (`/media`) and `node3` (`/media2`) |
+| `AUTO_ROOT_CHECK_SEC` | `60` | Pool free-space check interval (seconds) |
+| `AUTO_ROOT_MIN_FREE_GB` | `25` | Floor threshold (GiB): switch immediately when active pool drops below this |
+| `AUTO_ROOT_SWITCH_MARGIN_GB` | `100` | Hysteresis margin (GiB): switch when the other pool has at least this much more free space |
 
 ## Checking Status
 

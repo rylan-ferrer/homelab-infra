@@ -77,6 +77,8 @@ spec:
               mountPath: /config
             - name: jellyfin-media
               mountPath: /media
+            - name: jellyfin-media-2
+              mountPath: /media2
             - name: jellyfin-cache
               mountPath: /cache
             - name: jellyfin-tmp
@@ -94,6 +96,9 @@ spec:
         - name: jellyfin-media
           persistentVolumeClaim:
             claimName: jellyfin-media-pvc
+        - name: jellyfin-media-2
+          persistentVolumeClaim:
+            claimName: jellyfin-media-2-pvc
         - name: jellyfin-cache
           persistentVolumeClaim:
             claimName: jellyfin-cache-local
