@@ -6,7 +6,7 @@ metadata:
   labels:
     app: homelab-dashboard
 spec:
-  replicas: 2
+  replicas: 4
   selector:
     matchLabels:
       app: homelab-dashboard
@@ -14,7 +14,7 @@ spec:
     type: RollingUpdate
     rollingUpdate:
       maxUnavailable: 1
-      maxSurge: 1
+      maxSurge: 0
   template:
     metadata:
       labels:
@@ -35,13 +35,11 @@ spec:
           type: RuntimeDefault
       affinity:
         podAntiAffinity:
-          preferredDuringSchedulingIgnoredDuringExecution:
-            - weight: 100
-              podAffinityTerm:
-                labelSelector:
-                  matchLabels:
-                    app: homelab-dashboard
-                topologyKey: kubernetes.io/hostname
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  app: homelab-dashboard
+              topologyKey: kubernetes.io/hostname
       containers:
         - name: portal
           image: python:3.12.9-alpine3.21
