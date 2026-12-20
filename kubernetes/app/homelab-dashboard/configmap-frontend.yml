@@ -1622,6 +1622,26 @@ data:
             </div>`;
           }
 
+          const activeSessions = mm.jellyfin_active_sessions;
+          const isMovingNow = Boolean(cur) || mm.state === "moving";
+          const canTrigger = reachable && queued.length > 0 && !isMovingNow && Boolean(mm.jellyfin_api_ok) && activeSessions === 0;
+          let triggerLabel = "Start Transfer Now";
+          let triggerTitle = "Start transferring staged files immediately (0 active Jellyfin sessions)";
+          if (isMovingNow) {
+            triggerLabel = "Transferring…";
+            triggerTitle = "Transfer already in progress";
+          } else if (!reachable) {
+            triggerLabel = "Mover Offline";
+            triggerTitle = "media-mover is unreachable";
+          } else if (!mm.jellyfin_api_ok) {
+            triggerTitle = "Blocked: Jellyfin session status unavailable";
+          } else if ((activeSessions || 0) > 0) {
+            triggerTitle = `Blocked: ${activeSessions} active Jellyfin session(s)`;
+          } else if (queued.length === 0) {
+            triggerTitle = "No completed downloads waiting in staging";
+          }
+          const triggerBtnHtml = `<button type="button" class="btn-secondary" data-trigger-mover ${canTrigger ? "" : "disabled"} style="height:26px;padding:0 0.65rem;font-size:0.72rem;${canTrigger ? "border-color:rgba(16,185,129,0.55);color:var(--emerald);" : "opacity:0.45;cursor:not-allowed;"}" title="${escapeHtml(triggerTitle)}">${escapeHtml(triggerLabel)}</button>`;
+
           return `
             <div class="summary-banner" style="display:flex;flex-direction:column;gap:0.75rem;">
               <div class="banner-top">
@@ -1634,6 +1654,7 @@ data:
                   <span class="chip">${escapeHtml(routeChipText)}</span>
                   <span class="chip">${escapeHtml(stagingText)}</span>
                   <span class="chip">${escapeHtml(bwText)}</span>
+                  ${triggerBtnHtml}
                 </div>
               </div>
               ${bodyHtml}
@@ -1876,6 +1897,7 @@ data:
 
           if (!vols.length) {
             vp.innerHTML = bannerHtml + `<div class="empty-state">No matching PersistentVolumeClaims found.</div>`;
+            wireStorageControls(vp);
             return;
           }
 
@@ -1914,6 +1936,34 @@ data:
           }).join("");
 
           vp.innerHTML = bannerHtml + `<div class="storage-grid">${cardsHtml}</div>`;
+          wireStorageControls(vp);
+        }
+
+        function wireStorageControls(container) {
+          container.querySelectorAll("[data-trigger-mover]").forEach((btn) => {
+            btn.addEventListener("click", async () => {
+              if (btn.disabled) return;
+              const prevText = btn.textContent;
+              btn.disabled = true;
+              btn.textContent = "Starting…";
+              try {
+                const res = await fetch("/api/media-mover/trigger", { method: "POST" });
+                const data = await res.json().catch(() => ({}));
+                if (res.ok) {
+                  showToast(data.message || "Transfer started");
+                  await fetchCluster(true);
+                } else {
+                  showToast(data.error || `Transfer blocked (HTTP ${res.status})`);
+                  btn.disabled = false;
+                  btn.textContent = prevText;
+                }
+              } catch (err) {
+                showToast(`Request failed: ${err.message}`);
+                btn.disabled = false;
+                btn.textContent = prevText;
+              }
+            });
+          });
         }
 
         function renderStats() {

@@ -109,9 +109,13 @@ data:
     }
 
     stop_event = threading.Event()
+    wake_event = threading.Event()
+    manual_trigger_lock = threading.Lock()
+    manual_trigger_active = False
     status_lock = threading.Lock()
     status_data = {
         "state": "starting",
+        "manual_triggered": False,
         "updated_at": None,
         "jellyfin_idle": False,
         "jellyfin_api_ok": False,
@@ -183,12 +187,46 @@ data:
             else:
                 self._send_json(404, {"error": "not found"})
 
+        def do_POST(self):
+            global manual_trigger_active
+            path = self.path.split("?", 1)[0]
+            try:
+                content_len = int(self.headers.get("Content-Length", "0") or "0")
+                if content_len > 0:
+                    self.rfile.read(min(content_len, 65536))
+            except Exception:
+                pass
+
+            if path != "/trigger":
+                self._send_json(404, {"ok": False, "error": "not found"})
+                return
+
+            cur_status = get_status()
+            if cur_status.get("current_transfer") is not None or cur_status.get("state") == "moving":
+                self._send_json(409, {"ok": False, "error": "Transfer already in progress"})
+                return
+
+            api_ok, active_sessions, reason = check_jellyfin_sessions_only()
+            if not api_ok:
+                self._send_json(409, {"ok": False, "error": f"Cannot verify Jellyfin sessions: {reason}"})
+                return
+            if (active_sessions or 0) > 0:
+                self._send_json(409, {"ok": False, "error": f"Blocked: {active_sessions} active Jellyfin session(s)"})
+                return
+
+            with manual_trigger_lock:
+                manual_trigger_active = True
+            update_status(manual_triggered=True)
+            wake_event.set()
+            log("Manual transfer trigger accepted (0 active Jellyfin sessions)")
+            self._send_json(200, {"ok": True, "message": "Transfer triggered (0 active Jellyfin sessions)"})
+
 
     def start_http_server():
         srv = ThreadingHTTPServer(("0.0.0.0", STATUS_PORT), StatusHandler)
         t = threading.Thread(target=srv.serve_forever, daemon=True)
         t.start()
-        log(f"Status HTTP server listening on :{STATUS_PORT} (/healthz, /status)")
+        log(f"Status HTTP server listening on :{STATUS_PORT} (/healthz, /status, POST /trigger)")
 
 
     def state_file_for(tmp_dir: str) -> str:
@@ -406,33 +444,42 @@ data:
         return float(results[0]["value"][1])
 
 
-    def check_jellyfin_idle():
-        """Return (is_idle: bool, reason: str)."""
-        api_ok = False
-        active_sessions = None
+    def check_jellyfin_sessions_only():
+        """Live check of Jellyfin /Sessions API. Returns (api_ok, active_sessions, reason)."""
+        if not JELLYFIN_API_KEY:
+            return False, None, "JELLYFIN_API_KEY not set"
+        try:
+            req = urllib.request.Request(
+                f"{JELLYFIN_URL}/Sessions",
+                headers={"Authorization": f'MediaBrowser Token="{JELLYFIN_API_KEY}"', "Accept": "application/json"},
+            )
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                sessions = json.loads(resp.read().decode("utf-8"))
+            playing = [s for s in sessions if s.get("NowPlayingItem")]
+            active_sessions = len(playing)
+            if active_sessions > 0:
+                return True, active_sessions, f"{active_sessions} active Jellyfin session(s)"
+            return True, 0, None
+        except Exception as exc:
+            return False, None, f"Jellyfin API error: {exc}"
+
+
+    def check_jellyfin_idle(manual_mode: bool = False):
+        """Return (is_idle: bool, reason: str).
+
+        In manual_mode, gates strictly on live Jellyfin /Sessions == 0 (bypassing
+        the trailing 2m Prometheus I/O window) while still pre-empting on any
+        active session or Jellyfin API error.
+        """
         prom_ok = False
         rx_bps = None
         tx_bps = None
         reasons = []
 
         # 1. Jellyfin /Sessions API (active or paused playback)
-        if not JELLYFIN_API_KEY:
-            reasons.append("JELLYFIN_API_KEY not set")
-        else:
-            try:
-                req = urllib.request.Request(
-                    f"{JELLYFIN_URL}/Sessions",
-                    headers={"Authorization": f'MediaBrowser Token="{JELLYFIN_API_KEY}"', "Accept": "application/json"},
-                )
-                with urllib.request.urlopen(req, timeout=5) as resp:
-                    sessions = json.loads(resp.read().decode("utf-8"))
-                api_ok = True
-                playing = [s for s in sessions if s.get("NowPlayingItem")]
-                active_sessions = len(playing)
-                if active_sessions > 0:
-                    reasons.append(f"{active_sessions} active Jellyfin session(s)")
-            except Exception as exc:
-                reasons.append(f"Jellyfin API error: {exc}")
+        api_ok, active_sessions, session_reason = check_jellyfin_sessions_only()
+        if session_reason:
+            reasons.append(session_reason)
 
         # 2. Prometheus Jellyfin pod network RX+TX (catches streams, scans, NFS reads)
         try:
@@ -444,14 +491,18 @@ data:
             )
             prom_ok = True
             total_bps = rx_bps + tx_bps
-            if total_bps > JELLYFIN_IO_THRESHOLD_BPS:
+            if not manual_mode and total_bps > JELLYFIN_IO_THRESHOLD_BPS:
                 reasons.append(
                     f"Jellyfin I/O {total_bps / 1024:.1f} KiB/s > {JELLYFIN_IO_THRESHOLD_BPS / 1024:.1f} KiB/s"
                 )
         except Exception as exc:
-            reasons.append(f"Prometheus error: {exc}")
+            if not manual_mode:
+                reasons.append(f"Prometheus error: {exc}")
 
-        is_idle = api_ok and prom_ok and len(reasons) == 0
+        if manual_mode:
+            is_idle = api_ok and active_sessions == 0
+        else:
+            is_idle = api_ok and prom_ok and len(reasons) == 0
         reason = "; ".join(reasons) if reasons else "idle"
         update_status(
             jellyfin_idle=is_idle,
@@ -693,7 +744,7 @@ data:
             os.remove(path)
 
 
-    def move_candidate(cand: dict, active_pool: str):
+    def move_candidate(cand: dict, active_pool: str, manual_mode: bool = False):
         """
         Copy cand into the target pool's tmp dir with rate limiting & mid-file pre-emption.
         Returns "moved", "preempted", or "skipped".
@@ -779,7 +830,7 @@ data:
 
                     now = time.monotonic()
                     if now - last_check >= CHECK_INTERVAL_SEC:
-                        is_idle, reason = check_jellyfin_idle()
+                        is_idle, reason = check_jellyfin_idle(manual_mode=manual_mode)
                         last_check = now
                         if not is_idle:
                             fdst.flush()
@@ -854,9 +905,11 @@ data:
     def handle_signal(signum, frame):
         log(f"Received signal {signum}, shutting down gracefully...")
         stop_event.set()
+        wake_event.set()
 
 
     def main():
+        global manual_trigger_active
         signal.signal(signal.SIGTERM, handle_signal)
         signal.signal(signal.SIGINT, handle_signal)
 
@@ -876,6 +929,7 @@ data:
         )
 
         while not stop_event.is_set():
+            wake_event.clear()
             try:
                 if time.monotonic() - last_route_check >= AUTO_ROOT_CHECK_SEC or last_route_check == 0.0:
                     active_pool = reconcile_storage_routing(active_pool)
@@ -902,12 +956,16 @@ data:
                     ]
                 )
 
-                is_idle, reason = check_jellyfin_idle()
+                with manual_trigger_lock:
+                    is_manual = manual_trigger_active
+
+                is_idle, reason = check_jellyfin_idle(manual_mode=is_manual)
                 now = time.monotonic()
                 if is_idle:
                     if idle_since is None:
                         idle_since = now
-                        log(f"Jellyfin is now idle; starting {IDLE_COOLDOWN_SEC}s cooldown.")
+                        if not is_manual:
+                            log(f"Jellyfin is now idle; starting {IDLE_COOLDOWN_SEC}s cooldown.")
                     idle_elapsed = int(now - idle_since)
                 else:
                     if idle_since is not None:
@@ -918,14 +976,26 @@ data:
                 update_status(idle_seconds=idle_elapsed)
 
                 if not candidates:
+                    if is_manual:
+                        with manual_trigger_lock:
+                            manual_trigger_active = False
+                        update_status(manual_triggered=False)
                     update_status(state="idle" if is_idle else "waiting_jellyfin", current_transfer=None)
                 elif not is_idle:
+                    if is_manual:
+                        with manual_trigger_lock:
+                            manual_trigger_active = False
+                        update_status(manual_triggered=False)
                     update_status(state="waiting_jellyfin", current_transfer=None)
-                elif idle_elapsed < IDLE_COOLDOWN_SEC:
+                elif (not is_manual) and idle_elapsed < IDLE_COOLDOWN_SEC:
                     update_status(state="waiting_cooldown", current_transfer=None)
                 else:
-                    result = move_candidate(candidates[0], active_pool)
+                    result = move_candidate(candidates[0], active_pool, manual_mode=is_manual)
                     if result == "preempted":
+                        if is_manual:
+                            with manual_trigger_lock:
+                                manual_trigger_active = False
+                            update_status(manual_triggered=False)
                         idle_since = None
                         update_status(state="preempted", idle_seconds=0)
                     elif result == "moved":
@@ -936,7 +1006,7 @@ data:
                 log(f"Error in mover loop: {exc}")
                 update_status(state="error", last_error=str(exc), current_transfer=None)
 
-            stop_event.wait(POLL_INTERVAL_SEC)
+            wake_event.wait(POLL_INTERVAL_SEC)
 
         log("media-mover stopped cleanly.")
 

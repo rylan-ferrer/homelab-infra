@@ -1748,6 +1748,50 @@ data:
 
             self.send_json(404, {"error": "Not found"})
 
+        def do_POST(self):
+            global _CACHE_TS
+            path = self.path.split("?", 1)[0]
+            client_raw_ip = self.client_address[0]
+
+            allowed, zone, clean_ip = classify_client(client_raw_ip, self.headers)
+            if not allowed:
+                self.log_message("BLOCKED POST to %s (%s)", path, zone)
+                self.send_json(403, {"ok": False, "error": "Forbidden: LAN or Tailscale required"})
+                return
+
+            if path != "/api/media-mover/trigger":
+                self.send_json(404, {"ok": False, "error": "Not found"})
+                return
+
+            req = urllib.request.Request(
+                f"{MEDIA_MOVER_URL}/trigger",
+                data=b"",
+                headers={"Accept": "application/json"},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    payload = json.loads(resp.read().decode("utf-8"))
+                    code = resp.status
+            except urllib.error.HTTPError as exc:
+                code = exc.code
+                try:
+                    payload = json.loads(exc.read().decode("utf-8"))
+                except Exception:
+                    payload = {"ok": False, "error": str(exc)}
+            except Exception as exc:
+                self.log_message("ERROR triggering media-mover: %s", exc)
+                self.send_json(502, {"ok": False, "error": f"Failed to reach media-mover: {exc}"})
+                return
+
+            if 200 <= code < 300:
+                with _CACHE_LOCK:
+                    _CACHE_TS = 0.0
+                self.log_message("TRIGGER media-mover accepted for %s (%s)", clean_ip, zone)
+            else:
+                self.log_message("TRIGGER media-mover rejected (%s) for %s: %s", code, clean_ip, payload.get("error"))
+            self.send_json(code, payload)
+
 
     def main():
         server = ThreadingHTTPServer((LISTEN_HOST, LISTEN_PORT), PortalHandler)
