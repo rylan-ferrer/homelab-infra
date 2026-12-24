@@ -38,7 +38,7 @@ data:
         - "http://localhost"
         - "capacitor://localhost"
       serve_frontend: true
-      serve_swagger: true
+      serve_swagger: false
       public_host: "https://donetick.outrunjanko.com"
     logging:
       level: "info"

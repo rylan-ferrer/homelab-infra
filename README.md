@@ -140,7 +140,7 @@ All internal services are resolved via **AdGuard Home (`192.168.0.213`)** on the
 | **qBittorrent** | `http://qbittorrent.internal` | `192.168.0.225:80` | **LAN & Tailscale only** (`media` ns · Gluetun ProtonVPN) |
 | **Bazarr** | `http://bazarr.internal` | `192.168.0.226:80` | **LAN & Tailscale only** (`media` ns) |
 | **Home Assistant** | `http://homeassist.internal` | `192.168.0.216:80` | LAN & Tailscale |
-| **Donetick** | `http://donetick.internal` / `https://donetick.outrunjanko.com` | `192.168.0.228:80` / Traefik `192.168.0.212:443` | LAN & Tailscale only (private HTTPS via DNS-01) |
+| **Donetick** | `http://donetick.internal` / `https://donetick.outrunjanko.com` | `192.168.0.228:80` / Traefik `192.168.0.212:443` | LAN, Tailscale, & Public HTTPS (Cloudflare Tunnel) |
 | **openGym** | `https://gym.outrunjanko.com` | ClusterIP `opengym.opengym.svc.cluster.local:80` (Cloudflare Tunnel) | **Public HTTPS via Cloudflare Tunnel (Invite-Only)** |
 | **Grafana** | `http://grafana.internal` | `192.168.0.220:80` | LAN & Tailscale |
 | **Proxmox VE** | `https://proxmox.internal:8006` | `192.168.0.203:8006` (`node1`–`node4`: `.200`–`.203`) | **LAN & Tailscale only** (no Cloudflare exposure) |

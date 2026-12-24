@@ -264,18 +264,19 @@ data:
         "donetick/donetick-svc": {
             "title": "Donetick",
             "subtitle": "Tasks, Chores & Routines",
-            "description": "Self-hosted household chore and task tracker with recurring schedules, points, Home Assistant sync, and mobile HTTPS.",
+            "description": "Self-hosted household chore and task tracker with recurring schedules, points, Home Assistant sync, and public HTTPS via Cloudflare Tunnel.",
             "category": "network",
             "icon": "donetick",
             "accent": "#14b8a6",
             "order": 55,
             "preferred_port": 80,
             "scheme": "http",
+            "public_dns": "donetick.outrunjanko.com",
             "extra_links": [
                 {"label": "donetick.outrunjanko.com (HTTPS)", "url": "https://donetick.outrunjanko.com"},
                 {"label": "donetick.internal", "url": "http://donetick.internal"},
             ],
-            "tags": ["Tasks & Chores", "HTTPS Mobile"],
+            "tags": ["donetick.outrunjanko.com", "Cloudflare Tunnel", "Public HTTPS"],
         },
         "opengym/opengym": {
             "title": "openGym",
