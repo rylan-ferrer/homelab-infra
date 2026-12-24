@@ -19,6 +19,12 @@ spec:
           podSelector:
             matchLabels:
               app: cloudflared
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: homelab-dashboard
+          podSelector:
+            matchLabels:
+              app: homelab-dashboard
       ports:
         - protocol: TCP
           port: 8080

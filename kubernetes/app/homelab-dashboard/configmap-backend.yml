@@ -277,6 +277,22 @@ data:
             ],
             "tags": ["Tasks & Chores", "HTTPS Mobile"],
         },
+        "opengym/opengym": {
+            "title": "openGym",
+            "subtitle": "Workout & Body-Weight Tracker",
+            "description": "Self-hosted gym logger with passkeys, routine planning, and multi-year verified cross-host GFS backups (node1 SSD -> node4 NAS).",
+            "category": "network",
+            "icon": "opengym",
+            "accent": "#10b981",
+            "order": 56,
+            "preferred_port": 80,
+            "scheme": "https",
+            "public_dns": "gym.outrunjanko.com",
+            "extra_links": [
+                {"label": "gym.outrunjanko.com (HTTPS)", "url": "https://gym.outrunjanko.com"},
+            ],
+            "tags": ["gym.outrunjanko.com", "Cloudflare Tunnel", "Invite-Only"],
+        },
         "minecraft/minecraft-service": {
             "title": "Minecraft Server",
             "subtitle": "Public Multiplayer Java Server",
