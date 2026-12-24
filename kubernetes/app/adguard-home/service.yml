@@ -9,6 +9,7 @@ spec:
   selector:
     app: adguard-home
   type: LoadBalancer
+  externalTrafficPolicy: Local
   ports:
     - name: dns-tcp
       port: 53

@@ -78,6 +78,8 @@ spec:
               value: /tmp/.config
             - name: XDG_CACHE_HOME
               value: /tmp/.cache
+            - name: PROXY_URL
+              value: http://gluetun-proxy-svc.media.svc.cluster.local:8888
           ports:
             - name: http
               containerPort: 8191

@@ -98,7 +98,26 @@ done
 mkdir -p /etc/exports.d
 echo "$EXPORT_LINE" > /etc/exports.d/media-staging.exports
 
+mkdir -p /etc/systemd/system/fstrim.timer.d
+cat <<'EOF' > /etc/systemd/system/fstrim.timer.d/override.conf
+[Timer]
+OnCalendar=
+OnCalendar=*-*-* 00/4:00:00
+RandomizedDelaySec=15m
+EOF
+systemctl daemon-reload
 systemctl enable --now fstrim.timer
+
+cat <<'EOF' > /etc/sysctl.d/99-homelab-io.conf
+# Keep async NFS writeback bursts small so shared SATA SSD doesn't stall k3s-cp-1 etcd fdatasync
+vm.dirty_background_bytes = 67108864
+vm.dirty_bytes = 268435456
+
+# Reduce unnecessary swapping onto pve-swap (same SATA SSD as k3s-cp-1)
+vm.swappiness = 10
+EOF
+sysctl -p /etc/sysctl.d/99-homelab-io.conf
+
 systemctl enable --now nfs-server
 exportfs -ra
 exportfs -v | grep -F "$EXPORT_PATH"

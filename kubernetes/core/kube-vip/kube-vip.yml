@@ -45,6 +45,7 @@ spec:
     spec:
       serviceAccountName: kube-vip
       hostNetwork: true
+      priorityClassName: system-node-critical
       nodeSelector:
         node-role.kubernetes.io/control-plane: "true"
       tolerations:
@@ -58,6 +59,10 @@ spec:
           imagePullPolicy: IfNotPresent
           args: ["manager"]
           env:
+            - name: KUBERNETES_SERVICE_HOST
+              value: "127.0.0.1"
+            - name: KUBERNETES_SERVICE_PORT
+              value: "6443"
             - name: vip_arp
               value: "true"
             - name: port
@@ -76,6 +81,23 @@ spec:
               value: "192.168.0.211"
             - name: vip_leaderelection
               value: "true"
+            - name: vip_leaseduration
+              value: "15"
+            - name: vip_renewdeadline
+              value: "10"
+            - name: vip_retryperiod
+              value: "2"
+            - name: vip_nodename
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
           securityContext:
             capabilities:
               add: ["NET_ADMIN", "NET_RAW"]
