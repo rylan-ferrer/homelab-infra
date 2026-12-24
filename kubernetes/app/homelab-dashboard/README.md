@@ -5,7 +5,7 @@ Modern, stylized service portal, live Kubernetes service directory, node telemet
 ## Highlights
 
 - **Local DNS (`nexus.internal`)**: Resolved via AdGuard Home (`192.168.0.213`) to `192.168.0.218` (`nexus.lan` kept as a backwards-compatible alias).
-- **Dynamic Rotating WAN IP Tracking**: Automatically queries Cloudflare's HTTPS trace endpoint (`1.1.1.1/32` & `1.0.0.1/32`) every 5 minutes (and on manual sync) so public-facing game servers like **Minecraft (`<WAN_IP>:25565`)** always display and copy your current public IP even after ISP rotation.
+- **Dynamic Rotating WAN IP & Cloudflare DDNS**: Automatically queries Cloudflare's HTTPS trace endpoint (`1.1.1.1/32` & `1.0.0.1/32`) every 5 minutes (and on manual sync) so public-facing game servers like **Minecraft (`mc.outrunjanko.com` / `<WAN_IP>:25565`)** always display and copy both the Cloudflare DDNS hostname and your current public IP even after ISP rotation.
 - **Live K3s Node Telemetry**: Queries Prometheus (`kube-prometheus-stack-prometheus`) for real-time per-node **CPU %**, **RAM used/total**, **Root disk used/total**, **uptime**, **load average**, and **scheduled pod counts** across all 7 nodes.
 - **Per-Application Storage & Persistent Volumes**: Inspects Kubernetes `PersistentVolumeClaim`s / `PersistentVolume`s alongside a strictly `ReadOnlyMany` NFS mount (`storage.yml`) to display **real disk space consumed** vs. **provisioned capacity** per application, plus overall NAS pool utilization.
 

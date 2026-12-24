@@ -42,7 +42,7 @@ spec:
             - name: TYPE
               value: "PAPER" # Options: PAPER, FABRIC, FORGE, SPIGOT, VANILLA
             - name: VERSION
-              value: "LATEST"
+              value: "26.4.1" # Pinned while Paper 26.4.1 is BETA (LATEST only selects STABLE -> 26.3)
             - name: MEMORY
               value: "4G"
             - name: MOTD

@@ -1189,7 +1189,7 @@ data:
           const q = searchQuery.toLowerCase();
           return [
             svc.title, svc.subtitle, svc.description, svc.namespace, svc.name,
-            svc.addressDisplay, svc.lanAddress, svc.primaryUrl, svc.category,
+            svc.publicDns, svc.addressDisplay, svc.lanAddress, svc.primaryUrl, svc.category,
             ...(svc.tags || []),
             ...(svc.volumes || []).map((v) => v.name),
             ...(svc.ingressLinks || []).map((l) => l.label),
@@ -1322,8 +1322,12 @@ data:
           const openHref = primaryDns ? primaryDns.url : svc.primaryUrl;
           const openLabel = primaryDns ? primaryDns.label : (svc.addressDisplay || `Open ${svc.title}`);
 
+          const publicDnsChip = svc.publicDns
+            ? `<span class="chip copyable wan" data-copy="${escapeHtml(svc.publicDns)}" title="Copy ${escapeHtml(svc.publicDns)}">DNS ${escapeHtml(svc.publicDns)}</span>`
+            : "";
+
           const addressChip = svc.addressDisplay
-            ? `<span class="chip copyable ${svc.isWanDynamic ? "wan" : ""}" data-copy="${escapeHtml(svc.addressDisplay)}" title="Copy ${escapeHtml(svc.addressDisplay)}">${svc.isWanDynamic ? "WAN " : ""}${escapeHtml(svc.addressDisplay)}</span>`
+            ? `<span class="chip copyable ${svc.isWanDynamic && !svc.publicDns ? "wan" : ""}" data-copy="${escapeHtml(svc.addressDisplay)}" title="Copy ${escapeHtml(svc.addressDisplay)}">${svc.isWanDynamic ? "WAN " : ""}${escapeHtml(svc.addressDisplay)}</span>`
             : "";
 
           let storageChip = "";
@@ -1389,6 +1393,7 @@ data:
               <div style="display:flex;flex-direction:column;gap:0.65rem;">
                 <div class="meta-row">
                   <span class="chip">ns/${escapeHtml(svc.namespace)}</span>
+                  ${publicDnsChip}
                   ${addressChip}
                   ${storageChip}
                 </div>

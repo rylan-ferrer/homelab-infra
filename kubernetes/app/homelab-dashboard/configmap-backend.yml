@@ -280,7 +280,7 @@ data:
         "minecraft/minecraft-service": {
             "title": "Minecraft Server",
             "subtitle": "Public Multiplayer Java Server",
-            "description": "Dedicated Minecraft server exposed to the internet; portal automatically tracks your rotating public WAN IP.",
+            "description": "Dedicated Minecraft server exposed via Cloudflare DDNS (mc.outrunjanko.com) with automatic rotating WAN IP sync.",
             "category": "media",
             "icon": "minecraft",
             "accent": "#84cc16",
@@ -288,8 +288,10 @@ data:
             "preferred_port": 25565,
             "protocol_mode": "tcp",
             "use_public_wan_ip": True,
-            "copy_label": "Copy Public IP",
-            "tags": ["WAN :25565", "Auto-WAN IP"],
+            "public_dns": "mc.outrunjanko.com",
+            "copy_value": "mc.outrunjanko.com",
+            "copy_label": "Copy mc.outrunjanko.com",
+            "tags": ["mc.outrunjanko.com", "Cloudflare DDNS", "WAN :25565"],
         },
         "kube-system/traefik": {
             "title": "Traefik Ingress",
@@ -1365,6 +1367,7 @@ data:
             if not is_exposed and not cfg:
                 internal_tier = True
 
+            public_dns = annotations.get("homelab.io/public-dns") or cfg.get("public_dns")
             copy_value = cfg.get("copy_value")
             copy_label = cfg.get("copy_label")
             if not copy_value and protocol_mode == "tcp" and address_display:
@@ -1412,6 +1415,7 @@ data:
                 "primaryUrl": primary_url,
                 "ingressLinks": ing_links,
                 "addressDisplay": address_display,
+                "publicDns": public_dns,
                 "copyLabel": copy_label,
                 "copyValue": copy_value,
                 "portForward": cfg.get("port_forward"),

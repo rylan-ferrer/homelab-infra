@@ -78,6 +78,21 @@
       no_log: true
       changed_when: true
 
+    - name: Ensure Minecraft namespace exists for Cloudflare DDNS secret
+      ansible.builtin.shell:
+        cmd: kubectl create namespace minecraft --dry-run=client -o yaml | kubectl apply -f -
+      changed_when: true
+
+    - name: Create Cloudflare API token secret in minecraft namespace
+      ansible.builtin.shell:
+        cmd: >
+          kubectl create secret generic cloudflare-api-token-secret
+          --namespace minecraft
+          --from-literal=api-token={{ cloudflare_api_token }}
+          --dry-run=client -o yaml | kubectl apply -f -
+      no_log: true
+      changed_when: true
+
     - name: Apply Let's Encrypt ClusterIssuer
       ansible.builtin.shell:
         cmd: |
