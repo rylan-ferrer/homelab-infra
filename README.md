@@ -35,7 +35,7 @@ flowchart TD
     subgraph Layer4 ["4. Application Workloads"]
         direction LR
         APP_PORTAL["Homelab Portal<br>• Nexus Dashboard (nexus.internal)"]:::app
-        APP_NET["Network &amp; Smart Home<br>• AdGuard Home (adguard.internal)<br>• Home Assistant (homeassist.internal)"]:::app
+        APP_NET["Network &amp; Smart Home<br>• AdGuard Home (adguard.internal)<br>• Home Assistant (homeassist.internal)<br>• Donetick (donetick.internal / donetick.outrunjanko.com)"]:::app
         APP_MEDIA["Media &amp; Games<br>• Jellyfin (jellyfin.internal) &amp; Arr Stack (media ns)<br>• Seerr · Radarr · Sonarr · Prowlarr · qBittorrent (ProtonVPN) · Bazarr<br>• Minecraft Server (minecraft.internal)"]:::app
         APP_PRINT["3D Printing Tools<br>• BambuBuddy (bambuddy.internal)<br>• Bambu Studio Slicer API"]:::app
     end
@@ -140,6 +140,7 @@ All internal services are resolved via **AdGuard Home (`192.168.0.213`)** on the
 | **qBittorrent** | `http://qbittorrent.internal` | `192.168.0.225:80` | **LAN & Tailscale only** (`media` ns · Gluetun ProtonVPN) |
 | **Bazarr** | `http://bazarr.internal` | `192.168.0.226:80` | **LAN & Tailscale only** (`media` ns) |
 | **Home Assistant** | `http://homeassist.internal` | `192.168.0.216:80` | LAN & Tailscale |
+| **Donetick** | `http://donetick.internal` / `https://donetick.outrunjanko.com` | `192.168.0.228:80` / Traefik `192.168.0.212:443` | LAN & Tailscale only (private HTTPS via DNS-01) |
 | **Grafana** | `http://grafana.internal` | `192.168.0.220:80` | LAN & Tailscale |
 | **Proxmox VE** | `https://proxmox.internal:8006` | `192.168.0.203:8006` (`node1`–`node4`: `.200`–`.203`) | **LAN & Tailscale only** (no Cloudflare exposure) |
 | **Minecraft Server** | `minecraft.internal:25565` | `192.168.0.217:25565` | LAN, Tailscale, & Public WAN `:25565` |

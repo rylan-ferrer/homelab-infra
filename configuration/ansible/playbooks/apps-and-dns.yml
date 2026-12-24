@@ -37,6 +37,10 @@
         answer: 192.168.0.226
       - domain: jellydash.internal
         answer: 192.168.0.227
+      - domain: donetick.internal
+        answer: 192.168.0.228
+      - domain: donetick.outrunjanko.com
+        answer: 192.168.0.212
 
   tasks:
     - name: Stage Kubernetes manifests on control-plane node
@@ -145,6 +149,7 @@
         - app/jellyfin
         - app/media-stack
         - app/homeassistant
+        - app/donetick
         - app/minecraft
       register: app_deploy_results
       changed_when: "'unchanged' not in app_deploy_results.stdout"

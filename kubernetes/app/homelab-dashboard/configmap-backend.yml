@@ -261,6 +261,22 @@ data:
             "extra_links": [{"label": "homeassist.internal", "url": "http://homeassist.internal"}],
             "tags": ["Smart Home", "IoT"],
         },
+        "donetick/donetick-svc": {
+            "title": "Donetick",
+            "subtitle": "Tasks, Chores & Routines",
+            "description": "Self-hosted household chore and task tracker with recurring schedules, points, Home Assistant sync, and mobile HTTPS.",
+            "category": "network",
+            "icon": "donetick",
+            "accent": "#14b8a6",
+            "order": 55,
+            "preferred_port": 80,
+            "scheme": "http",
+            "extra_links": [
+                {"label": "donetick.outrunjanko.com (HTTPS)", "url": "https://donetick.outrunjanko.com"},
+                {"label": "donetick.internal", "url": "http://donetick.internal"},
+            ],
+            "tags": ["Tasks & Chores", "HTTPS Mobile"],
+        },
         "minecraft/minecraft-service": {
             "title": "Minecraft Server",
             "subtitle": "Public Multiplayer Java Server",
