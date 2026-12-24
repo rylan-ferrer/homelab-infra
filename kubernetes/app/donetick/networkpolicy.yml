@@ -1,0 +1,70 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: donetick-perimeter
+  namespace: donetick
+  labels:
+    app: donetick
+spec:
+  podSelector:
+    matchLabels:
+      app: donetick
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: 2021
+      from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cloudflared
+          podSelector:
+            matchLabels:
+              app: cloudflared
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: homelab-dashboard
+          podSelector:
+            matchLabels:
+              app: homelab-dashboard
+        # Local LAN & Tailscale Subnet Router (via MetalLB .228 with externalTrafficPolicy: Local)
+        - ipBlock:
+            cidr: 192.168.0.0/16
+        # Direct Tailscale CGNAT Mesh
+        - ipBlock:
+            cidr: 100.64.0.0/10
+  egress:
+    # 1. CoreDNS only
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+    # 2. Public HTTPS only (e.g., Telegram/Pushover/webhooks), excluding all private ranges
+    - ports:
+        - protocol: TCP
+          port: 443
+      to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 100.64.0.0/10
+              - 169.254.0.0/16

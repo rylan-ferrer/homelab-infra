@@ -17,6 +17,14 @@ spec:
       labels:
         app: minecraft-server
     spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
       affinity:
         nodeAffinity:
           preferredDuringSchedulingIgnoredDuringExecution:
@@ -34,8 +42,13 @@ spec:
                     operator: DoesNotExist
       containers:
         - name: minecraft
-          image: itzg/minecraft-server:latest
+          image: itzg/minecraft-server:java25@sha256:02421f88a3311e2906bf433ba1c883beb62961a997caaa0fb503855f047dd243
           imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
           env:
             - name: EULA
               value: "TRUE"
@@ -53,12 +66,15 @@ spec:
               value: "10"
             - name: ONLINE_MODE
               value: "TRUE"
+            - name: ENABLE_RCON
+              value: "FALSE"
+            - name: ENABLE_COMMAND_BLOCK
+              value: "FALSE"
+            - name: PREVENT_PROXY_CONNECTIONS
+              value: "TRUE"
           ports:
             - name: minecraft
               containerPort: 25565
-              protocol: TCP
-            - name: rcon
-              containerPort: 25575
               protocol: TCP
           resources:
             requests:

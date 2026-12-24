@@ -1,0 +1,28 @@
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: donetick-security-headers
+  namespace: donetick
+  labels:
+    app: donetick
+spec:
+  headers:
+    stsSeconds: 31536000
+    stsIncludeSubdomains: true
+    contentTypeNosniff: true
+    frameDeny: false
+    customFrameOptionsValue: SAMEORIGIN
+    referrerPolicy: strict-origin-when-cross-origin
+    browserXssFilter: true
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: donetick-ratelimit
+  namespace: donetick
+  labels:
+    app: donetick
+spec:
+  rateLimit:
+    average: 100
+    burst: 200

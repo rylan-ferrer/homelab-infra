@@ -94,11 +94,10 @@ chown 1000:1000 "$EXPORT_PATH"
 chmod 0755 "$EXPORT_PATH"
 
 echo "----Exporting ${EXPORT_PATH} to K3s nodes----"
-# no_root_squash: nfs-subdir-external-provisioner and the linuxserver.io
-# images create/chown per-PVC directories as root.
+# root_squash: all active nfs-ssd workloads and nfs-ssd-provisioner operate as non-root UIDs (1000/472).
 EXPORT_LINE="${EXPORT_PATH}"
 for client in $NFS_CLIENTS; do
-  EXPORT_LINE+=" ${client}(rw,sync,no_subtree_check,no_root_squash)"
+  EXPORT_LINE+=" ${client}(rw,sync,no_subtree_check,root_squash)"
 done
 mkdir -p /etc/exports.d
 echo "$EXPORT_LINE" > /etc/exports.d/k8s-config.exports

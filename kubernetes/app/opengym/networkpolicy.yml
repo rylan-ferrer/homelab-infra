@@ -11,6 +11,7 @@ spec:
       app: opengym
   policyTypes:
     - Ingress
+    - Egress
   ingress:
     - from:
         - namespaceSelector:
@@ -28,3 +29,36 @@ spec:
       ports:
         - protocol: TCP
           port: 8080
+  egress:
+    # DNS resolution strictly via K3s CoreDNS; all cluster/LAN/Proxmox/internet egress blocked.
+    # (web -> api traffic stays on 127.0.0.1 loopback inside the pod.)
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: opengym-backup-lockdown
+  namespace: opengym
+  labels:
+    app: opengym-backup
+spec:
+  podSelector:
+    matchLabels:
+      app: opengym-backup
+  policyTypes:
+    - Ingress
+    - Egress
+  # Pure PVC-to-PVC backup job requires zero network access
+  ingress: []
+  egress: []

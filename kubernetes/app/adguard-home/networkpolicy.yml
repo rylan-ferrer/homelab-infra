@@ -1,0 +1,46 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: adguard-home-perimeter
+  namespace: adguard-home
+  labels:
+    app: adguard-home
+spec:
+  podSelector:
+    matchLabels:
+      app: adguard-home
+  policyTypes:
+    - Ingress
+  ingress:
+    # DNS queries from LAN, Tailscale, and cluster pods/services
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+      from:
+        - ipBlock:
+            cidr: 192.168.0.0/16
+        - ipBlock:
+            cidr: 100.64.0.0/10
+        - ipBlock:
+            cidr: 10.42.0.0/16
+        - ipBlock:
+            cidr: 10.43.0.0/16
+    # Web UI from LAN, Tailscale, and Nexus dashboard health probe
+    - ports:
+        - protocol: TCP
+          port: 80
+        - protocol: TCP
+          port: 3000
+      from:
+        - ipBlock:
+            cidr: 192.168.0.0/16
+        - ipBlock:
+            cidr: 100.64.0.0/10
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: homelab-dashboard
+          podSelector:
+            matchLabels:
+              app: homelab-dashboard

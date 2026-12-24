@@ -1,0 +1,184 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: loki-perimeter
+  namespace: monitoring
+  labels:
+    app: loki
+spec:
+  podSelector:
+    matchLabels:
+      app: loki
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: 3100
+      from:
+        - podSelector:
+            matchLabels:
+              app: fluent-bit
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: grafana
+  egress:
+    # Local filesystem storage; allow DNS only to avoid startup resolution warnings
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: prometheus-perimeter
+  namespace: monitoring
+  labels:
+    app: prometheus
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: prometheus
+  policyTypes:
+    - Ingress
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: 9090
+      from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: grafana
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: homelab-dashboard
+          podSelector:
+            matchLabels:
+              app: homelab-dashboard
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: media
+          podSelector:
+            matchLabels:
+              app: media-mover
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: alertmanager-perimeter
+  namespace: monitoring
+  labels:
+    app: alertmanager
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: alertmanager
+  policyTypes:
+    - Ingress
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: 9093
+      from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: grafana
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: alertmanager
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: pve-exporter-perimeter
+  namespace: monitoring
+  labels:
+    app: pve-exporter
+spec:
+  podSelector:
+    matchLabels:
+      app: pve-exporter
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: 9221
+      from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+  egress:
+    # 1. CoreDNS only
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+    # 2. Proxmox VE API (192.168.0.200-203) on :8006 only
+    - ports:
+        - protocol: TCP
+          port: 8006
+      to:
+        - ipBlock:
+            cidr: 192.168.0.200/30
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: grafana-perimeter
+  namespace: monitoring
+  labels:
+    app: grafana
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  policyTypes:
+    - Ingress
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: 3000
+      from:
+        # Local LAN & Tailscale Subnet Router
+        - ipBlock:
+            cidr: 192.168.0.0/16
+        # Direct Tailscale CGNAT Mesh
+        - ipBlock:
+            cidr: 100.64.0.0/10
+        # Prometheus ServiceMonitor scrape
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+        # Nexus dashboard health probe
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: homelab-dashboard
+          podSelector:
+            matchLabels:
+              app: homelab-dashboard

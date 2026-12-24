@@ -15,14 +15,28 @@ spec:
       labels:
         app: pve-exporter
     spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: pve-exporter
-          image: prompve/prometheus-pve-exporter:latest
+          image: prompve/prometheus-pve-exporter@sha256:e49466559449074596e762dd09c9a76c9be9b6a1ffacf7bc8ceb827169cb180e
+          imagePullPolicy: IfNotPresent
           args:
             - "--config.file=/etc/prometheus-pve-exporter/pve.yml"
           ports:
             - name: metrics
               containerPort: 9221
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
           resources:
             requests:
               cpu: 50m
@@ -34,10 +48,15 @@ spec:
             - name: config
               mountPath: /etc/prometheus-pve-exporter
               readOnly: true
+            - name: tmp
+              mountPath: /tmp
       volumes:
         - name: config
           secret:
             secretName: pve-exporter-config
+        - name: tmp
+          emptyDir:
+            sizeLimit: 32Mi
 ---
 apiVersion: v1
 kind: Service

@@ -7,6 +7,7 @@ metadata:
     app: minecraft-server
 spec:
   type: LoadBalancer # Exposed directly on your local network pool via MetalLB
+  externalTrafficPolicy: Local
   ports:
     - name: minecraft
       port: 25565

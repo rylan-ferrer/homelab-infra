@@ -32,8 +32,6 @@ data:
         - "https://donetick.outrunjanko.com"
         - "http://donetick.internal"
         - "http://192.168.0.228"
-        - "http://localhost:5173"
-        - "http://localhost:7926"
         - "https://localhost"
         - "http://localhost"
         - "capacitor://localhost"
@@ -49,7 +47,7 @@ data:
       overdue_job: 3h
       pre_due_job: 3h
     email:
-      log_raw_url: true
+      log_raw_url: false
     realtime:
       enabled: true
       sse_enabled: true
@@ -63,4 +61,9 @@ data:
       enable_compression: true
       enable_stats: true
       allowed_origins:
-        - "*"
+        - "https://donetick.outrunjanko.com"
+        - "http://donetick.internal"
+        - "http://192.168.0.228"
+        - "https://localhost"
+        - "http://localhost"
+        - "capacitor://localhost"

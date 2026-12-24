@@ -7,4 +7,6 @@ resources:
   - configmap.yml
   - deployment.yml
   - service.yml
+  - middleware.yml
   - ingress.yml
+  - networkpolicy.yml

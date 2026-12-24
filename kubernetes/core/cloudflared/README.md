@@ -1,22 +1,24 @@
-# Cloudflare Tunnel (`cloudflared`) Egress Perimeter
+# Cloudflare Tunnel (`cloudflared`) Hardened Deployment & Egress Perimeter
 
-Restricts outbound network access from `cloudflared` pods in the `cloudflared` namespace so the Cloudflare Tunnel cannot proxy traffic to bare-metal Proxmox VE hypervisors or other private LAN/Tailscale management endpoints.
+Deploys `cloudflared` under Pod Security Admission `restricted` (non-root UID `65532`, read-only root filesystem, dropped capabilities, `automountServiceAccountToken: false`, pinned image digest) and restricts outbound network access to a **strict explicit allowlist** of externally exposed workloads.
+
+## What Is Allowed
+
+- **Cloudflare Edge**: Public internet `TCP/UDP 7844` and `TCP 443` (excluding RFC1918, Tailscale CGNAT `100.64.0.0/10`, and link-local `169.254.0.0/16`).
+- **Cluster DNS**: `UDP/TCP 53` strictly to K3s CoreDNS (`kube-system`, `k8s-app: kube-dns`).
+- **Explicitly Exposed Apps Only**:
+  - `opengym` (`namespace: opengym`, `app: opengym`) on `TCP 8080`
+  - `donetick` (`namespace: donetick`, `app: donetick`) on `TCP 2021`
 
 ## What Is Blocked
 
-- **Proxmox VE Hosts**: `192.168.0.200` (`node3`), `192.168.0.201` (`node2`), `192.168.0.202` (`node4`), and `192.168.0.203` (`node1` / `proxmox.internal`) on all ports (including `:8006` web UI/API and `:22` SSH).
-- **Kubernetes Control Plane**: `192.168.0.211` (`kube-vip` `:6443`) and `10.43.0.1` (`kubernetes` ClusterIP).
-- **Nexus Homelab Dashboard**: `192.168.0.218` (strictly LAN/Tailscale-only).
-- **Tailscale Mesh & Other LAN Hosts**: All `100.64.0.0/10` addresses and any `192.168.0.0/16` IP outside the MetalLB pool.
+- All other in-cluster pods and Services (Prometheus, Alertmanager, Loki, Grafana, Traefik dashboard, AdGuard Home, Home Assistant, `*arr` stack, `pve-exporter`, Minecraft RCON, K3s API `10.43.0.1`).
+- All Proxmox VE hosts (`192.168.0.200`–`192.168.0.203`), `kube-vip` (`192.168.0.211`), LAN hosts, and Tailscale mesh (`100.64.0.0/10`).
+- All inbound traffic to `cloudflared` pods.
 
-## What Remains Allowed
+## Exposing a New App
 
-- **Cloudflare Edge**: Public internet `TCP/UDP 7844` and `TCP 443`.
-- **Cluster DNS**: `UDP/TCP 53` to K3s CoreDNS.
-- **Kubernetes Workloads**: Cluster pod/service CIDRs (`10.42.0.0/16`, `10.43.0.0/16` except `10.43.0.1/32`) and MetalLB LoadBalancer IPs (`192.168.0.212`–`192.168.0.253`, excluding `192.168.0.218`).
-- **Proxmox Monitoring (`pve-exporter`)**: Unaffected, because this policy only targets `app: cloudflared` in the `cloudflared` namespace.
-
-## Applying to an Existing Cluster
+To expose a new app via Cloudflare Tunnel, add a corresponding `namespaceSelector` + `podSelector` + target `port` egress rule to `networkpolicy.yml`, then apply:
 
 ```bash
 kubectl apply -k kubernetes/core/cloudflared
@@ -24,4 +26,4 @@ kubectl apply -k kubernetes/core/cloudflared
 
 ## Cloudflare Zero Trust Cleanup
 
-Because `cloudflared` runs as a remotely-managed tunnel (`--token`), also delete the Proxmox Public Hostname route in **Cloudflare Zero Trust → Networks → Tunnels → `<your-tunnel>` → Public Hostname** and remove its corresponding DNS `CNAME` record in **Cloudflare DNS** so the public subdomain no longer resolves.
+Because `cloudflared` runs as a remotely-managed tunnel (`--token`), keep only intended Public Hostname routes (`gym.outrunjanko.com`, `donetick.outrunjanko.com`) in **Cloudflare Zero Trust → Networks → Tunnels → `<your-tunnel>` → Public Hostname**.

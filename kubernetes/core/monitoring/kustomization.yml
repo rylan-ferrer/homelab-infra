@@ -4,7 +4,7 @@ kind: Kustomization
 resources:
   - discord-alertmanagerconfig.yml
   - discord-prometheusrule.yml
-  - reboot-notify-cronjob.yml
+  - networkpolicy.yml
 
 configMapGenerator:
   - name: homelab-dashboard-node-health

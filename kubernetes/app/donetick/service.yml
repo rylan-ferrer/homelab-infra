@@ -9,6 +9,7 @@ metadata:
     metallb.io/loadBalancerIPs: "192.168.0.228"
 spec:
   type: LoadBalancer
+  externalTrafficPolicy: Local
   selector:
     app: donetick
   ports:
