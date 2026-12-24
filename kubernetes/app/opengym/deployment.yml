@@ -1,0 +1,185 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: opengym
+  namespace: opengym
+  labels:
+    app: opengym
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: opengym
+  template:
+    metadata:
+      labels:
+        app: opengym
+    spec:
+      automountServiceAccountToken: false
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 50
+              preference:
+                matchExpressions:
+                  - key: node-role.kubernetes.io/control-plane
+                    operator: DoesNotExist
+      securityContext:
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: api
+          image: ghcr.io/duartesantos8/opengym-api:1.4.7
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: PORT
+              value: "3000"
+            - name: DATA_DIR
+              value: "/data"
+            - name: TZ
+              value: "America/Los_Angeles"
+            - name: RP_ID
+              value: "gym.outrunjanko.com"
+            - name: ORIGIN
+              value: "https://gym.outrunjanko.com"
+            - name: RP_NAME
+              value: "openGym"
+            - name: FIRST_USER_ADMIN
+              value: "1"
+            - name: INVITE_ONLY
+              value: "1"
+            - name: ALLOW_GUEST
+              value: "0"
+            - name: TRUST_PROXY
+              value: "1"
+            - name: AUDIT_IP
+              value: "net"
+            - name: SESSION_DAYS
+              value: "90"
+            - name: MEDIA_QUOTA_MB
+              value: "200"
+            - name: MEDIA_MIN_FREE_MB
+              value: "512"
+          ports:
+            - containerPort: 3000
+              name: api
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /api/health
+              port: api
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 24
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: api
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: api
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          volumeMounts:
+            - name: opengym-data
+              mountPath: /data
+            - name: api-tmp
+              mountPath: /tmp
+
+        - name: web
+          image: ghcr.io/duartesantos8/opengym-web:1.4.7
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 101
+            runAsGroup: 101
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: NGINX_PORT
+              value: "8080"
+            - name: BACKEND
+              value: "127.0.0.1"
+            - name: PORT
+              value: "3000"
+            - name: RESOLVER
+              value: "10.43.0.10"
+            - name: CF_CONNECTING_IP
+              value: "$http_cf_connecting_ip"
+            - name: MEDIA_UPLOAD_MAX
+              value: "112m"
+          ports:
+            - containerPort: 8080
+              name: web
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /
+              port: web
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /
+              port: web
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 20m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          volumeMounts:
+            - name: web-tmp
+              mountPath: /tmp
+            - name: web-confd
+              mountPath: /etc/nginx/conf.d
+            - name: web-cache
+              mountPath: /var/cache/nginx
+      volumes:
+        - name: opengym-data
+          persistentVolumeClaim:
+            claimName: opengym-data
+        - name: api-tmp
+          emptyDir:
+            sizeLimit: 128Mi
+        - name: web-tmp
+          emptyDir:
+            sizeLimit: 128Mi
+        - name: web-confd
+          emptyDir:
+            sizeLimit: 8Mi
+        - name: web-cache
+          emptyDir:
+            sizeLimit: 64Mi

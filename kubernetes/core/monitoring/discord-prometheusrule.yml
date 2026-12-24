@@ -68,3 +68,23 @@ spec:
           annotations:
             summary: "Pod Restarted: {{ $labels.namespace }}/{{ $labels.pod }}"
             description: "Container `{{ $labels.container }}` in pod **{{ $labels.pod }}** (namespace `{{ $labels.namespace }}`) restarted (**{{ printf \"%.0f\" $value }}x** in the last 5 minutes)."
+
+        - alert: OpenGymBackupFailed
+          expr: sum(kube_job_status_failed{namespace="opengym",job_name=~"opengym-backup.*"}) > 0
+          for: 0m
+          labels:
+            severity: critical
+            channel: discord
+          annotations:
+            summary: "openGym Backup Failed"
+            description: "Backup job `opengym/opengym-backup` failed. Inspect logs with `kubectl logs -n opengym -l app=opengym-backup --tail=100`."
+
+        - alert: OpenGymBackupStale
+          expr: (time() - kube_cronjob_status_last_successful_time{namespace="opengym",cronjob="opengym-backup"}) > 129600
+          for: 15m
+          labels:
+            severity: warning
+            channel: discord
+          annotations:
+            summary: "openGym Backup Stale (>36h)"
+            description: "No successful openGym backup to `node4` has completed in over 36 hours."

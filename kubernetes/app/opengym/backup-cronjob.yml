@@ -1,0 +1,242 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: opengym-backup
+  namespace: opengym
+  labels:
+    app: opengym
+spec:
+  schedule: "15 3 * * *"
+  timeZone: America/Los_Angeles
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app: opengym-backup
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            fsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: backup
+              image: python:3.12.9-alpine3.21
+              imagePullPolicy: IfNotPresent
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 64Mi
+                limits:
+                  cpu: 500m
+                  memory: 256Mi
+              command:
+                - python3
+                - -c
+                - |
+                  import datetime
+                  import hashlib
+                  import json
+                  import os
+                  import shutil
+                  import tarfile
+                  from pathlib import Path
+
+                  SRC = Path("/data")
+                  BAK = Path("/backups")
+                  DAILY_KEEP = 14
+                  WEEKLY_KEEP = 8
+                  MONTHLY_KEEP = 24
+
+                  now = datetime.datetime.now()
+                  stamp = now.strftime("%Y%m%d-%H%M%S")
+                  staging = Path(f"/tmp/opengym-staging-{stamp}")
+
+                  def sha256_file(path: Path) -> str:
+                      h = hashlib.sha256()
+                      with open(path, "rb") as f:
+                          for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                              h.update(chunk)
+                      return h.hexdigest()
+
+                  def write_atomic(target: Path, data_bytes: bytes) -> None:
+                      tmp = target.with_name(f".{target.name}.tmp")
+                      with open(tmp, "wb") as f:
+                          f.write(data_bytes)
+                          f.flush()
+                          os.fsync(f.fileno())
+                      os.replace(tmp, target)
+
+                  def copy_atomic(src: Path, dst: Path) -> None:
+                      tmp = dst.with_name(f".{dst.name}.tmp")
+                      with open(src, "rb") as s, open(tmp, "wb") as d:
+                          shutil.copyfileobj(s, d, length=1024 * 1024)
+                          d.flush()
+                          os.fsync(d.fileno())
+                      os.replace(tmp, dst)
+
+                  def write_sidecar(archive: Path, digest: str) -> None:
+                      sidecar = archive.with_name(f"{archive.name}.sha256")
+                      write_atomic(sidecar, f"{digest}  {archive.name}\n".encode("utf-8"))
+
+                  def verify_archive(archive: Path, expected_digest: str | None = None) -> str:
+                      sidecar = archive.with_name(f"{archive.name}.sha256")
+                      if expected_digest is None:
+                          if not sidecar.is_file():
+                              raise RuntimeError(f"Missing SHA-256 sidecar: {sidecar}")
+                          expected_digest = sidecar.read_text(encoding="utf-8").strip().split()[0]
+                      actual_digest = sha256_file(archive)
+                      if actual_digest != expected_digest:
+                          raise RuntimeError(
+                              f"SHA-256 mismatch for {archive}: expected {expected_digest}, got {actual_digest}"
+                          )
+                      count = 0
+                      with tarfile.open(archive, "r:gz") as tf:
+                          for member in tf.getmembers():
+                              if member.isfile():
+                                  fobj = tf.extractfile(member)
+                                  if fobj is None:
+                                      raise RuntimeError(f"Unreadable member {member.name} in {archive}")
+                                  while fobj.read(1024 * 1024):
+                                      pass
+                                  count += 1
+                      print(f"verified archive: {archive} (files={count}, sha256={actual_digest[:12]}...)")
+                      return actual_digest
+
+                  def prune_dir(directory: Path, pattern: str, keep: int) -> None:
+                      archives = sorted(directory.glob(pattern))
+                      if len(archives) <= keep:
+                          return
+                      for old in archives[:-keep]:
+                          sidecar = old.with_name(f"{old.name}.sha256")
+                          old.unlink()
+                          if sidecar.exists():
+                              sidecar.unlink()
+                          print(f"pruned: {old}")
+
+                  try:
+                      # 1. Stage /data into /tmp skipping transient *.tmp files
+                      staging.mkdir(parents=True, exist_ok=True)
+                      file_count = 0
+                      for root, dirs, files in os.walk(SRC):
+                          rel_root = Path(root).relative_to(SRC)
+                          target_root = staging / rel_root
+                          target_root.mkdir(parents=True, exist_ok=True)
+                          for name in files:
+                              if name.endswith(".tmp"):
+                                  print(f"skipped transient file: {rel_root / name}")
+                                  continue
+                              s_file = Path(root) / name
+                              d_file = target_root / name
+                              shutil.copy2(s_file, d_file)
+                              file_count += 1
+
+                      # 2. Sanity guard: secret and db.json must exist and be non-empty
+                      for required in ("secret", "db.json"):
+                          req_path = staging / required
+                          if not req_path.is_file() or req_path.stat().st_size == 0:
+                              raise RuntimeError(f"Required file missing or empty: {required}")
+
+                      # 3. JSON integrity gate: parse every *.json file before archiving
+                      json_count = 0
+                      for jf in sorted(staging.rglob("*.json")):
+                          with open(jf, "r", encoding="utf-8") as f:
+                              json.load(f)
+                          json_count += 1
+                      print(f"staged {file_count} files; validated {json_count} JSON files")
+
+                      # 4. Create GFS directories
+                      daily_dir = BAK / "daily"
+                      weekly_dir = BAK / "weekly"
+                      monthly_dir = BAK / "monthly"
+                      yearly_dir = BAK / "yearly"
+                      for d in (daily_dir, weekly_dir, monthly_dir, yearly_dir):
+                          d.mkdir(parents=True, exist_ok=True)
+
+                      # 5. Write daily archive atomically with SHA-256 sidecar
+                      daily_archive = daily_dir / f"opengym-{stamp}.tar.gz"
+                      daily_tmp = daily_archive.with_name(f".{daily_archive.name}.tmp")
+                      with tarfile.open(daily_tmp, "w:gz") as tf:
+                          tf.add(staging, arcname="data")
+                      with open(daily_tmp, "rb+") as f:
+                          f.flush()
+                          os.fsync(f.fileno())
+                      os.replace(daily_tmp, daily_archive)
+                      digest = sha256_file(daily_archive)
+                      write_sidecar(daily_archive, digest)
+                      print(f"wrote daily archive: {daily_archive} ({daily_archive.stat().st_size} bytes)")
+
+                      # 6. Verify newly written daily archive
+                      verify_archive(daily_archive, expected_digest=digest)
+
+                      # 7. GFS promotions
+                      iso_year, iso_week, _ = now.isocalendar()
+                      promotions = [
+                          (weekly_dir / f"opengym-week-{iso_year}-W{iso_week:02d}.tar.gz", "weekly"),
+                          (monthly_dir / f"opengym-month-{now.strftime('%Y-%m')}.tar.gz", "monthly"),
+                          (yearly_dir / f"opengym-year-{now.strftime('%Y')}.tar.gz", "yearly"),
+                      ]
+                      for target, label in promotions:
+                          if not target.exists():
+                              copy_atomic(daily_archive, target)
+                              write_sidecar(target, digest)
+                              print(f"promoted {label}: {target}")
+                          else:
+                              print(f"kept existing {label}: {target}")
+
+                      # 8. Retention pruning (yearly is NEVER pruned)
+                      prune_dir(daily_dir, "opengym-*.tar.gz", DAILY_KEEP)
+                      prune_dir(weekly_dir, "opengym-week-*.tar.gz", WEEKLY_KEEP)
+                      prune_dir(monthly_dir, "opengym-month-*.tar.gz", MONTHLY_KEEP)
+
+                      # 9. Automated rotating bit-rot scrub across yearly, monthly, weekly
+                      historical = sorted(
+                          list(yearly_dir.glob("opengym-year-*.tar.gz"))
+                          + list(monthly_dir.glob("opengym-month-*.tar.gz"))
+                          + list(weekly_dir.glob("opengym-week-*.tar.gz"))
+                      )
+                      if historical:
+                          idx = now.timetuple().tm_yday % len(historical)
+                          scrub_target = historical[idx]
+                          print(f"scrubbing historical archive ({idx + 1}/{len(historical)}): {scrub_target}")
+                          verify_archive(scrub_target)
+                      else:
+                          print("scrub skipped: no historical archives yet")
+
+                      print("opengym backup completed successfully")
+                  finally:
+                      shutil.rmtree(staging, ignore_errors=True)
+              volumeMounts:
+                - name: opengym-data
+                  mountPath: /data
+                  readOnly: true
+                - name: opengym-backups
+                  mountPath: /backups
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: opengym-data
+              persistentVolumeClaim:
+                claimName: opengym-data
+                readOnly: true
+            - name: opengym-backups
+              persistentVolumeClaim:
+                claimName: opengym-backups
+            - name: tmp
+              emptyDir:
+                sizeLimit: 512Mi

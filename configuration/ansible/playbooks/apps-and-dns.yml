@@ -150,6 +150,7 @@
         - app/media-stack
         - app/homeassistant
         - app/donetick
+        - app/opengym
         - app/minecraft
       register: app_deploy_results
       changed_when: "'unchanged' not in app_deploy_results.stdout"
