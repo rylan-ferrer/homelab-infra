@@ -1,0 +1,33 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: jellyfin-perimeter
+  namespace: media
+  labels:
+    app: jellyfin
+    app.kubernetes.io/part-of: media-stack
+spec:
+  podSelector:
+    matchLabels:
+      app: jellyfin
+  policyTypes:
+    - Ingress
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: 8096
+        - protocol: TCP
+          port: 8920
+      from:
+        - ipBlock:
+            cidr: 192.168.0.0/16
+        - ipBlock:
+            cidr: 100.64.0.0/10
+        # Allow companion media-stack services (Seerr, Radarr, Sonarr, Jellydash, media-mover)
+        - podSelector: {}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: homelab-dashboard
+          podSelector:
+            matchLabels:
+              app: homelab-dashboard

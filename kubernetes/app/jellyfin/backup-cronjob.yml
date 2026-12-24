@@ -2,9 +2,10 @@ apiVersion: batch/v1
 kind: CronJob
 metadata:
   name: jellyfin-config-backup
-  namespace: default
+  namespace: media
   labels:
     app: jellyfin
+    app.kubernetes.io/part-of: media-stack
 spec:
   schedule: "30 3 * * *"
   timeZone: America/Los_Angeles
@@ -20,6 +21,7 @@ spec:
             app: jellyfin-config-backup
         spec:
           restartPolicy: Never
+          automountServiceAccountToken: false
           nodeSelector:
             kubernetes.io/hostname: k3s-worker-2
           securityContext:

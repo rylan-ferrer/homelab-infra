@@ -2,7 +2,10 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: jellyfin-app
-  namespace: default
+  namespace: media
+  labels:
+    app: jellyfin
+    app.kubernetes.io/part-of: media-stack
 spec:
   replicas: 1
   strategy:
@@ -15,6 +18,7 @@ spec:
       labels:
         app: jellyfin
     spec:
+      automountServiceAccountToken: false
       # Pin Jellyfin to k3s-worker-2 (node2 i7-8700T, 8 vCPU, Intel UHD 630 iGPU,
       # and local-path SSD PVCs for /config and /cache).
       affinity:
@@ -31,6 +35,8 @@ spec:
         runAsUser: 1000
         runAsGroup: 1000
         fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
         supplementalGroups:
           - 992
       containers:
@@ -95,10 +101,10 @@ spec:
             claimName: jellyfin-config-local
         - name: jellyfin-media
           persistentVolumeClaim:
-            claimName: jellyfin-media-pvc
+            claimName: media-nfs-pvc
         - name: jellyfin-media-2
           persistentVolumeClaim:
-            claimName: jellyfin-media-2-pvc
+            claimName: media-nfs-2-pvc
         - name: jellyfin-cache
           persistentVolumeClaim:
             claimName: jellyfin-cache-local

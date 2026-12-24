@@ -47,7 +47,7 @@ spec:
             - name: DB_NAME
               value: /var/www/html/var/data/jellydash.sqlite
             - name: JELLYFIN_URL
-              value: http://jellyfin-svc.default.svc.cluster.local
+              value: http://jellyfin-svc.media.svc.cluster.local
             - name: JELLYFIN_LINK_URL
               value: http://jellyfin.internal
             - name: JELLYSEER_URL

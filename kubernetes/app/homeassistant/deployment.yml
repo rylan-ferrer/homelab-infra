@@ -2,7 +2,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: homeassistant-app
-  namespace: default
+  namespace: homeassistant
 spec:
   replicas: 1
   strategy:
@@ -15,11 +15,14 @@ spec:
       labels:
         app: homeassistant
     spec:
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
         runAsGroup: 1000
         fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
       hostNetwork: true
       dnsPolicy: ClusterFirstWithHostNet
       containers:

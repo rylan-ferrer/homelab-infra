@@ -49,7 +49,7 @@ spec:
             - name: MEDIA_TMP_DIR
               value: /media2/torrents/.mover-tmp
             - name: JELLYFIN_URL
-              value: http://jellyfin-svc.default.svc.cluster.local
+              value: http://jellyfin-svc.media.svc.cluster.local
             - name: PROMETHEUS_URL
               value: http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090
             - name: JELLYFIN_IO_THRESHOLD_BPS
@@ -61,9 +61,9 @@ spec:
             - name: CHECK_INTERVAL_SEC
               value: "15"
             - name: BW_LIMIT_MBPS
-              value: "80"
+              value: "50"
             - name: BW_LIMIT_NODE3_MBPS
-              value: "80"
+              value: "50"
             - name: BW_LIMIT_NODE4_MBPS
               value: "45"
             - name: CHUNK_SIZE_MIB

@@ -131,7 +131,7 @@ data:
             "extra_links": [{"label": "grafana.internal", "url": "http://grafana.internal"}],
             "tags": ["Dashboards", "Proxmox + K3s"],
         },
-        "default/bambuddy-svc": {
+        "bambuddy/bambuddy-svc": {
             "title": "BambuBuddy",
             "subtitle": "3D Print Farm & Slicer UI",
             "description": "3D printer queue management, telemetry, and server-side slicing powered by the Bambu Studio API sidecar.",
@@ -144,7 +144,7 @@ data:
             "extra_links": [{"label": "bambuddy.internal", "url": "http://bambuddy.internal"}],
             "tags": ["3D Printing", "Server Slicing"],
         },
-        "default/jellyfin-svc": {
+        "media/jellyfin-svc": {
             "title": "Jellyfin",
             "subtitle": "Media Streaming Server",
             "description": "Self-hosted movies, shows, and music streaming server accessible over LAN and Tailscale.",
@@ -248,7 +248,7 @@ data:
             "extra_links": [{"label": "jellydash.internal", "url": "http://jellydash.internal"}],
             "tags": ["Analytics", "History"],
         },
-        "default/homeassistant-svc": {
+        "homeassistant/homeassistant-svc": {
             "title": "Home Assistant",
             "subtitle": "Smart Home & IoT Automation",
             "description": "Local-first home automation hub orchestrating sensors, lighting, scenes, and LAN IoT devices.",
@@ -351,7 +351,7 @@ data:
             "port_forward": "kubectl port-forward -n monitoring svc/kube-prometheus-stack-alertmanager 9093:9093",
             "tags": ["Alerts :9093", "ClusterIP"],
         },
-        "default/bambustudio-slicer-api-svc": {
+        "bambuddy/bambustudio-slicer-api-svc": {
             "title": "Bambu Studio Slicer API",
             "subtitle": "Headless 3D Slicing Engine",
             "description": "Internal headless slicing microservice providing G-code generation for BambuBuddy.",
@@ -362,7 +362,7 @@ data:
             "preferred_port": 3003,
             "scheme": "http",
             "internal_tier": True,
-            "port_forward": "kubectl port-forward -n default svc/bambustudio-slicer-api-svc 3003:3003",
+            "port_forward": "kubectl port-forward -n bambuddy svc/bambustudio-slicer-api-svc 3003:3003",
             "tags": ["REST API :3003", "ClusterIP"],
         },
         "media/flaresolverr-svc": {

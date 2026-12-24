@@ -1,11 +1,10 @@
 # Jellyfin config/metadata volume on local-path SSD on k3s-worker-2
-# (eliminates SQLite WAL/SHM locks over NFSv4.2). Previous "jellyfin-config"
-# PVC on nfs-ssd is left untouched in the cluster as a rollback safety net.
+# (eliminates SQLite WAL/SHM locks over NFSv4.2).
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: jellyfin-config-local
-  namespace: default
+  namespace: media
 spec:
   storageClassName: local-path
   accessModes:
@@ -19,7 +18,7 @@ apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: jellyfin-cache-local
-  namespace: default
+  namespace: media
 spec:
   storageClassName: local-path
   accessModes:
@@ -33,7 +32,7 @@ apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: jellyfin-config-backups
-  namespace: default
+  namespace: media
 spec:
   storageClassName: nfs-ssd
   accessModes:
@@ -41,33 +40,3 @@ spec:
   resources:
     requests:
       storage: 5Gi
----
-# Media library stays on the node4 NFS pool.
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: jellyfin-media-pvc
-  namespace: default
-spec:
-  storageClassName: jellyfin-media
-  volumeName: jellyfin-media-pv
-  accessModes:
-    - ReadWriteMany
-  resources:
-    requests:
-      storage: 600Gi
----
-# Secondary media library on the node3 pooled 2x1TB HDD NFS volume.
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: jellyfin-media-2-pvc
-  namespace: default
-spec:
-  storageClassName: jellyfin-media-2
-  volumeName: jellyfin-media-2-pv
-  accessModes:
-    - ReadWriteMany
-  resources:
-    requests:
-      storage: 1800Gi

@@ -61,17 +61,47 @@
       register: nfs_ssd_result
       changed_when: "'unchanged' not in nfs_ssd_result.stdout"
 
-    - name: Enforce Cloudflare Tunnel egress NetworkPolicy (blocks Proxmox & non-MetalLB LAN)
+    - name: Enforce Cloudflare Tunnel hardened deployment and egress NetworkPolicy
       ansible.builtin.shell:
         cmd: k3s kubectl apply -k "{{ remote_manifest_dir }}/core/cloudflared"
       register: cf_netpol_result
       changed_when: "'unchanged' not in cf_netpol_result.stdout"
+
+    - name: Deploy isolated Cloudflare DDNS updater
+      ansible.builtin.shell:
+        cmd: k3s kubectl apply -k "{{ remote_manifest_dir }}/core/cloudflare-ddns"
+      register: cf_ddns_result
+      changed_when: "'unchanged' not in cf_ddns_result.stdout"
+
+    - name: Apply Traefik dashboard lockdown and NetworkPolicy
+      ansible.builtin.shell:
+        cmd: k3s kubectl apply -k "{{ remote_manifest_dir }}/core/traefik"
+      register: traefik_sec_result
+      changed_when: "'unchanged' not in traefik_sec_result.stdout"
+
+    - name: Lock down empty default namespace with default-deny NetworkPolicy
+      ansible.builtin.shell:
+        cmd: k3s kubectl apply -f "{{ remote_manifest_dir }}/core/default-lockdown/networkpolicy.yml"
+      register: default_lockdown_result
+      changed_when: "'unchanged' not in default_lockdown_result.stdout"
 
     - name: Deploy daily old pod cleanup CronJob
       ansible.builtin.shell:
         cmd: k3s kubectl apply -f "{{ remote_manifest_dir }}/core/pod-cleanup/pod-cleanup-cronjob.yml"
       register: pod_cleanup_result
       changed_when: "'unchanged' not in pod_cleanup_result.stdout"
+
+    - name: Deploy Intel GPU device plugin
+      ansible.builtin.shell:
+        cmd: k3s kubectl apply -f "{{ remote_manifest_dir }}/core/intel-gpu-plugin/intel-gpu-plugin.yml"
+      register: intel_gpu_result
+      changed_when: "'unchanged' not in intel_gpu_result.stdout"
+
+    - name: Deploy Antigravity RBAC
+      ansible.builtin.shell:
+        cmd: k3s kubectl apply -f "{{ remote_manifest_dir }}/core/antigravity/rbac.yml"
+      register: antigravity_rbac_result
+      changed_when: "'unchanged' not in antigravity_rbac_result.stdout"
 
     - name: Deploy AdGuard Home
       ansible.builtin.shell:
@@ -146,8 +176,8 @@
       loop:
         - app/homelab-dashboard
         - app/bambuddy
-        - app/jellyfin
         - app/media-stack
+        - app/jellyfin
         - app/homeassistant
         - app/donetick
         - app/opengym

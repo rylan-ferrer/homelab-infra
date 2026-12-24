@@ -3,7 +3,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: bambuddy-app
-  namespace: default
+  namespace: bambuddy
 spec:
   replicas: 1
   strategy:
@@ -14,10 +14,15 @@ spec:
   template:
     metadata:
       annotations:
-        trivy.aquasecurity.github.io/ignore: "KSV012,KSV013"
+        trivy.aquasecurity.github.io/ignore: "KSV012"
       labels:
         app: bambuddy
     spec:
+      automountServiceAccountToken: false
+      securityContext:
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
       affinity:
         nodeAffinity:
           preferredDuringSchedulingIgnoredDuringExecution:
@@ -35,7 +40,10 @@ spec:
                     operator: DoesNotExist
       containers:
         - name: bambuddy-ct
-          image: maziggy/bambuddy:latest
+          image: maziggy/bambuddy@sha256:8dfabc059864b353b277927d2cea31f10722b465d849857468e0ffa0f7f018e2
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
           env:
             - name: TZ
               value: "America/Los_Angeles"
@@ -61,10 +69,10 @@ spec:
             initialDelaySeconds: 15
             periodSeconds: 20
           volumeMounts:
-            - name: bambuddy-pvc           
+            - name: bambuddy-pvc
               mountPath: /app/data
       volumes:
-        - name: bambuddy-pvc              
+        - name: bambuddy-pvc
           persistentVolumeClaim:
             claimName: bambuddy-config
 
@@ -74,7 +82,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: bambustudio-api
-  namespace: default
+  namespace: bambuddy
 spec:
   replicas: 1
   strategy:
@@ -84,11 +92,17 @@ spec:
       app: bambustudio-api
   template:
     metadata:
-      annotations:
-        trivy.aquasecurity.github.io/ignore: "KSV012,KSV013"
       labels:
         app: bambustudio-api
     spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
       affinity:
         nodeAffinity:
           preferredDuringSchedulingIgnoredDuringExecution:
@@ -106,7 +120,13 @@ spec:
                     operator: DoesNotExist
       containers:
         - name: bambustudio-api-ct
-          image: ghcr.io/maziggy/bambu-studio-api:latest
+          image: ghcr.io/maziggy/bambu-studio-api@sha256:1517d63d75fd1e6f98494dad129d5cda091193c99323eca79f9f8f8d1fe7ffc0
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
           ports:
             - containerPort: 3000
               name: http

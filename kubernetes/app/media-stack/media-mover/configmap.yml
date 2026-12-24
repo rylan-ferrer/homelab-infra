@@ -43,7 +43,7 @@ data:
     MEDIA_TMP_DIR = os.environ.get("MEDIA_TMP_DIR", "/media/torrents/.mover-tmp")
     STATE_FILE = os.path.join(MEDIA_TMP_DIR, ".state.json")
 
-    JELLYFIN_URL = os.environ.get("JELLYFIN_URL", "http://jellyfin-svc.default.svc.cluster.local").rstrip("/")
+    JELLYFIN_URL = os.environ.get("JELLYFIN_URL", "http://jellyfin-svc.media.svc.cluster.local").rstrip("/")
     JELLYFIN_API_KEY = os.environ.get("JELLYFIN_API_KEY", "").strip()
     PROMETHEUS_URL = os.environ.get(
         "PROMETHEUS_URL", "http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090"
