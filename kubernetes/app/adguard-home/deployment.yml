@@ -16,8 +16,18 @@ spec:
         app: adguard-home
     spec:
       automountServiceAccountToken: false
-      nodeSelector:
-        kubernetes.io/hostname: k3s-worker-4
+      # Soft affinity instead of hard nodeSelector: PVC is shared nfs-ssd, so AdGuard
+      # can reschedule to another worker during k3s-worker-4 disk resize/reboots without DNS outage.
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              preference:
+                matchExpressions:
+                  - key: kubernetes.io/hostname
+                    operator: In
+                    values:
+                      - k3s-worker-4
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000

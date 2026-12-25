@@ -77,9 +77,10 @@ spec:
               containerPort: 25565
               protocol: TCP
           resources:
+            # Right-sized CPU request from 1000m (7d peak 396m); keep 4Gi mem req / 6Gi lim for JVM MEMORY=4G
             requests:
               memory: "4Gi"
-              cpu: "1000m"
+              cpu: "500m"
             limits:
               memory: "6Gi"
               cpu: "2000m"

@@ -50,15 +50,62 @@
         release_namespace: monitoring
         kubeconfig: "{{ kubeconfig_path }}"
         values:
+          # Disable k3s-incompatible component scrapers (stops 3 permanent firing critical alerts)
+          kubeScheduler:
+            enabled: false
+          kubeControllerManager:
+            enabled: false
+          kubeProxy:
+            enabled: false
+          # Drop ~130k+ high-cardinality apiserver/etcd histogram buckets (~45% of TSDB series)
+          kubeApiServer:
+            serviceMonitor:
+              metricRelabelings:
+                - sourceLabels: [__name__]
+                  regex: "(apiserver_request_duration_seconds_bucket|apiserver_request_sli_duration_seconds_bucket|apiserver_watch_list_duration_seconds_bucket|apiserver_request_body_size_bytes_bucket|apiserver_watch_cache_read_wait_seconds_bucket|apiserver_response_sizes_bucket|apiserver_watch_events_sizes_bucket|etcd_request_duration_seconds_bucket)"
+                  action: drop
+          prometheusOperator:
+            resources:
+              requests: { cpu: 50m, memory: 64Mi }
+              limits: { cpu: 250m, memory: 256Mi }
+          kube-state-metrics:
+            resources:
+              requests: { cpu: 25m, memory: 32Mi }
+              limits: { cpu: 200m, memory: 128Mi }
+          prometheus-node-exporter:
+            resources:
+              requests: { cpu: 10m, memory: 16Mi }
+              limits: { cpu: 100m, memory: 64Mi }
           alertmanager:
             alertmanagerSpec:
               alertmanagerConfigMatcherStrategy:
                 type: None
+              resources:
+                requests: { cpu: 25m, memory: 64Mi }
+                limits: { cpu: 200m, memory: 256Mi }
           prometheus:
             prometheusSpec:
               retention: "14d"
               retentionSize: "12GiB"
               walCompression: true
+              # Bound Prometheus memory (currently 2.85 GiB BestEffort; expected ~1.2-1.5 GiB after bucket drop)
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 768Mi
+                limits:
+                  cpu: 1000m
+                  memory: 2560Mi
+              # Prefer non-GPU workers to keep RAM headroom on node2 (k3s-worker-2)
+              affinity:
+                nodeAffinity:
+                  preferredDuringSchedulingIgnoredDuringExecution:
+                    - weight: 100
+                      preference:
+                        matchExpressions:
+                          - key: kubernetes.io/hostname
+                            operator: NotIn
+                            values: ["k3s-worker-2"]
               storageSpec:
                 volumeClaimTemplate:
                   spec:
@@ -74,9 +121,18 @@
               enabled: true
               storageClassName: "nfs-ssd"
               size: 5Gi
+            resources:
+              requests: { cpu: 50m, memory: 256Mi }
+              limits: { cpu: 500m, memory: 1Gi }
+            sidecar:
+              resources:
+                requests: { cpu: 25m, memory: 64Mi }
+                limits: { cpu: 200m, memory: 256Mi }
             service:
               type: LoadBalancer
-              loadBalancerIP: 192.168.0.220
+              # Replace deprecated spec.loadBalancerIP with MetalLB annotation + persist Local ETP in Helm
+              annotations:
+                metallb.io/loadBalancerIPs: "192.168.0.220"
               externalTrafficPolicy: Local
               port: 80
               targetPort: 3000

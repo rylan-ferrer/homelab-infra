@@ -6,7 +6,8 @@ metadata:
   labels:
     app: homelab-dashboard
 spec:
-  replicas: 4
+  # 2 HA replicas across workers: retains failover while unblocking drains (4/4 hard anti-affinity leaves 0 headroom)
+  replicas: 2
   selector:
     matchLabels:
       app: homelab-dashboard
@@ -82,7 +83,8 @@ spec:
               cpu: 50m
               memory: 64Mi
             limits:
-              cpu: 300m
+              # Raised from 300m to stop 5-55.7% CFS throttling & CPUThrottlingHigh alerts
+              cpu: 600m
               memory: 256Mi
           readinessProbe:
             httpGet:

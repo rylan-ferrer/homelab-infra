@@ -14,12 +14,12 @@ spec:
       path: /pve
       interval: 30s
       scrapeTimeout: 20s
+      # pve-exporter returns cluster-wide metrics (all 4 nodes, VMs, storages) from a single target.
+      # Passing multiple IPs in one params.target array only scrapes the first IP; use node1 (.203).
       params:
         target:
-          - "192.168.0.200"  # Replace with Proxmox Node 1 IP/FQDN
-          - "192.168.0.201"  # Replace with Proxmox Node 2 IP/FQDN
-          - "192.168.0.202"  # Replace with Proxmox Node 3 IP/FQDN
-          - "192.168.0.203"  # Replace with Proxmox Node 4 IP/FQDN
-      metricRelabelings:
-        - targetLabel: instance
-          replacement: "$1"
+          - "192.168.0.203"  # node1 (192.168.0.203); peers: node2=.201, node3=.200, node4=.202
+      # Replace pod IP instance label with the scraped Proxmox API endpoint
+      relabelings:
+        - sourceLabels: [__param_target]
+          targetLabel: instance

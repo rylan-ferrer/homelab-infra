@@ -31,6 +31,19 @@ net.ipv6.conf.all.forwarding = 1
 EOF
 sysctl -p /etc/sysctl.d/99-tailscale.conf
 
+echo "----Tuning host VM swap & dirty writeback across all Proxmox nodes----"
+cat <<'EOF' > /etc/sysctl.d/99-homelab-vm-memory.conf
+# Prevent Linux page cache (NFS) from pushing QEMU VM memory into swap (fixes 2-4 GiB swap on node3/node4)
+vm.swappiness = 10
+vm.dirty_background_bytes = 67108864
+vm.dirty_bytes = 268435456
+EOF
+sysctl -p /etc/sysctl.d/99-homelab-vm-memory.conf
+
+echo "----Enabling KSM (Kernel Samepage Merging) for Ubuntu k3s VMs----"
+systemctl enable --now ksmtuned || true
+echo 1 > /sys/kernel/mm/ksm/run || true
+
 echo "----Installing Tailscale----"
 curl -fsSL https://tailscale.com/install.sh | sh
 

@@ -93,7 +93,8 @@ chmod 0775 \
 echo "----Exporting ${EXPORT_PATH} to K3s nodes----"
 EXPORT_LINE="${EXPORT_PATH}"
 for client in $NFS_CLIENTS; do
-  EXPORT_LINE+=" ${client}(rw,async,no_subtree_check,no_root_squash)"
+  # All media workloads (qbittorrent, media-mover, sonarr, radarr) run as UID 1000; enforce root_squash
+  EXPORT_LINE+=" ${client}(rw,async,no_subtree_check,root_squash)"
 done
 mkdir -p /etc/exports.d
 echo "$EXPORT_LINE" > /etc/exports.d/media-staging.exports

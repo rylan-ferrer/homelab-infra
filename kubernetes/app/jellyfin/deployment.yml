@@ -47,12 +47,13 @@ spec:
               name: http
               protocol: TCP
           resources:
+            # Right-sized from 500m/1Gi req & 6000m lim (7d peak: 100m CPU / 925Mi RAM; iGPU handles transcode)
             requests:
-              cpu: 500m
-              memory: 1Gi
+              cpu: 250m
+              memory: 512Mi
               gpu.intel.com/i915: "1"
             limits:
-              cpu: 6000m
+              cpu: 4000m
               memory: 4Gi
               gpu.intel.com/i915: "1"
           # Probes tolerate NFS latency spikes (SQLite config on NFS stalls during

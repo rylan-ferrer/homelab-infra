@@ -42,7 +42,8 @@ spec:
               cpu: 50m
               memory: 64Mi
             limits:
-              cpu: 200m
+              # Raised from 200m to eliminate 42.3% CFS throttling during 0.92s scrapes
+              cpu: 500m
               memory: 128Mi
           volumeMounts:
             - name: config

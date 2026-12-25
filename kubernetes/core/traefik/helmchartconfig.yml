@@ -7,3 +7,31 @@ spec:
   valuesContent: |-
     api:
       dashboard: false
+    # Run 2 HA replicas on worker nodes only (offloads 2 GiB k3s-cp-1 and survives node drains)
+    deployment:
+      replicas: 2
+    tolerations: []
+    affinity:
+      podAntiAffinity:
+        preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: traefik
+              topologyKey: kubernetes.io/hostname
+    podDisruptionBudget:
+      enabled: true
+      minAvailable: 1
+    # Eliminate BestEffort QoS (7d peak ~65 MiB RAM, <20m CPU)
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        cpu: 500m
+        memory: 256Mi
+    # Preserve real LAN/Tailscale source IPs for ingress NetworkPolicy & access logs
+    service:
+      spec:
+        externalTrafficPolicy: Local

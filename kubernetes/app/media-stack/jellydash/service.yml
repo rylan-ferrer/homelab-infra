@@ -10,6 +10,8 @@ metadata:
     metallb.io/loadBalancerIPs: "192.168.0.227"
 spec:
   type: LoadBalancer
+  # Match sibling media LoadBalancer services to preserve client source IPs
+  externalTrafficPolicy: Local
   selector:
     app: jellydash
   ports:

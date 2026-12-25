@@ -87,6 +87,11 @@ spec:
     - ReadOnlyMany
   persistentVolumeReclaimPolicy: Retain
   storageClassName: ""
+  # Align NFS mount flags with sibling inspector PVs (eliminates relatime drift)
+  mountOptions:
+    - nfsvers=4.2
+    - hard
+    - noatime
   nfs:
     server: 192.168.0.202
     path: /srv/nfs/jellyfin-media

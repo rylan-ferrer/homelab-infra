@@ -33,6 +33,14 @@ spec:
             - name: backup
               image: python:3.12.9-alpine3.21
               imagePullPolicy: IfNotPresent
+              # Eliminate BestEffort QoS on daily media-config-backup-w2 job
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 64Mi
+                limits:
+                  cpu: 500m
+                  memory: 256Mi
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
@@ -160,6 +168,14 @@ spec:
             - name: backup
               image: python:3.12.9-alpine3.21
               imagePullPolicy: IfNotPresent
+              # Eliminate BestEffort QoS on daily media-config-backup-w1 job
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 64Mi
+                limits:
+                  cpu: 500m
+                  memory: 256Mi
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true

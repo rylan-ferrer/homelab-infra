@@ -79,6 +79,25 @@
       register: traefik_sec_result
       changed_when: "'unchanged' not in traefik_sec_result.stdout"
 
+    - name: Ensure CoreDNS runs 2 HA replicas with a PodDisruptionBudget for safe node drains
+      ansible.builtin.shell:
+        cmd: |
+          k3s kubectl scale deployment/coredns -n kube-system --replicas=2
+          cat <<EOF | k3s kubectl apply -f -
+          apiVersion: policy/v1
+          kind: PodDisruptionBudget
+          metadata:
+            name: coredns-pdb
+            namespace: kube-system
+          spec:
+            minAvailable: 1
+            selector:
+              matchLabels:
+                k8s-app: kube-dns
+          EOF
+      register: coredns_ha_result
+      changed_when: "'unchanged' not in coredns_ha_result.stdout"
+
     - name: Lock down empty default namespace with default-deny NetworkPolicy
       ansible.builtin.shell:
         cmd: k3s kubectl apply -f "{{ remote_manifest_dir }}/core/default-lockdown/networkpolicy.yml"

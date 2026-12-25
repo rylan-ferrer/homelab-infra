@@ -77,6 +77,14 @@ spec:
               value: 192.168.0.202
             - name: NFS_PATH
               value: /srv/nfs/k8s-apps
+          # Eliminate BestEffort QoS (steady-state ~2m CPU / 17Mi RAM)
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -98,3 +106,8 @@ provisioner: homelab.io/nfs-client
 parameters:
   archiveOnDelete: "true"
 reclaimPolicy: Retain
+# Align mount flags with nfs-ssd StorageClass
+mountOptions:
+  - nfsvers=4.2
+  - hard
+  - noatime

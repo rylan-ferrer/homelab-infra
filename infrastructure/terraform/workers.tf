@@ -24,16 +24,19 @@ resource "proxmox_virtual_environment_vm" "worker" {
 
   memory {
     dedicated = [10240, 10240, 10240, 10240][count.index]
-    floating  = 0
+    # Enable VirtIO memory ballooning (4 GiB floor) on non-VFIO workers to relieve host RAM/swap.
+    # Keep floating = 0 on k3s-worker-2 (index 1) because hostpci0 Intel GPU passthrough pins DMA memory.
+    floating = count.index == 1 ? 0 : 4096
   }
 
   disk {
     datastore_id = var.vm_datastore_id
     interface    = "scsi0"
-    size         = [50, 50, 50, 20][count.index]
-    iothread     = true
-    ssd          = count.index != 3
-    discard      = count.index != 3 ? "on" : "ignore"
+    # Expand k3s-worker-4 from 20G (82% full / 96.22% thin LV) to 50G and enable thin-pool discard/TRIM
+    size     = [50, 50, 50, 50][count.index]
+    iothread = true
+    ssd      = count.index != 3 # node4 backing disk is rotational HDD (ST1000LM049)
+    discard  = "on"
   }
 
   dynamic "hostpci" {

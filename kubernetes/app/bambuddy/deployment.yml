@@ -132,12 +132,13 @@ spec:
               name: http
               protocol: TCP
           resources:
+            # Right-sized from 200m/512Mi (7d peak: 11m CPU / 54.6Mi RAM); 2Gi limit covers slicing bursts
             requests:
-              cpu: 200m
-              memory: 512Mi
+              cpu: 100m
+              memory: 128Mi
             limits:
-              cpu: 2000m
-              memory: 4Gi
+              cpu: 1500m
+              memory: 2Gi
           volumeMounts:
             - name: bambustudio-pvc
               mountPath: /app/data

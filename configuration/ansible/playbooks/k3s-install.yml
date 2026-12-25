@@ -1,12 +1,30 @@
 - name: Install OS dependencies
   hosts: all
   become: true
+  vars:
+    # Pin k3s version across all 7 nodes to prevent patch-version skew (v1.36.2 vs v1.36.3)
+    k3s_version: "v1.36.3+k3s1"
   tasks:
     - name: Install nfs-common for Kubernetes PV mounts
       apt:
         name: nfs-common
         state: present
         update_cache: yes
+
+    - name: Cap systemd-journald disk usage to prevent rootfs exhaustion (e.g. 1.5G on worker-4)
+      copy:
+        dest: /etc/systemd/journald.conf.d/99-homelab-size.conf
+        mode: "0644"
+        content: |
+          [Journal]
+          SystemMaxUse=256M
+          MaxRetentionSec=14day
+      notify: Restart systemd-journald
+  handlers:
+    - name: Restart systemd-journald
+      systemd:
+        name: systemd-journald
+        state: restarted
 
 - name: Pre-configure k3s server settings on control-plane nodes
   hosts: control_plane
@@ -37,7 +55,7 @@
   tasks:
     - name: Install k3s as cluster-init server
       shell: |
-        curl -sfL https://get.k3s.io | sh -s - server --cluster-init
+        curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION="{{ k3s_version }}" sh -s - server --cluster-init
       args:
         creates: /etc/rancher/k3s/k3s.yaml
 
@@ -153,7 +171,7 @@
   tasks:
     - name: Join as additional control-plane node
       shell: |
-        curl -sfL https://get.k3s.io | sh -s - server --server {{ k3s_url }} --token {{ k3s_token }}
+        curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION="{{ k3s_version }}" sh -s - server --server {{ k3s_url }} --token {{ k3s_token }}
       args:
         creates: /etc/rancher/k3s/k3s.yaml
       no_log: true
@@ -168,7 +186,7 @@
   tasks:
     - name: Join as worker node
       shell: |
-        curl -sfL https://get.k3s.io | sh -s - agent --server {{ k3s_url }} --token {{ k3s_token }}
+        curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION="{{ k3s_version }}" sh -s - agent --server {{ k3s_url }} --token {{ k3s_token }}
       args:
         creates: /etc/rancher/k3s/agent
       no_log: true
@@ -197,17 +215,5 @@
       register: metallb_result
       changed_when: "'unchanged' not in metallb_result.stdout"
 
-- name: Install and connect Tailscale on all nodes
-  hosts: all
-  become: true
-  tasks:
-    - name: Add Tailscale's official install script
-      shell: curl -fsSL https://tailscale.com/install.sh | sh
-      args:
-        creates: /usr/bin/tailscale
-
-    - name: Bring up Tailscale
-      shell: "tailscale up --authkey={{ vault_tailscale_authkey }} --ssh"
-      register: ts_result
-      changed_when: "'Success' in ts_result.stdout"
-      no_log: true
+# Tailscale runs on the Proxmox hosts (node1 & node2 HA subnet routers advertising 192.168.0.192/26).
+# Keeping k3s VMs off Tailscale avoids expired node keys and saves RAM on 2 GiB control-plane nodes.
