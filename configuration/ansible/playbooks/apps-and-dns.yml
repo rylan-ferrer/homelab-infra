@@ -37,6 +37,8 @@
         answer: 192.168.0.226
       - domain: jellydash.internal
         answer: 192.168.0.227
+      - domain: cleanuparr.internal
+        answer: 192.168.0.229
       - domain: donetick.internal
         answer: 192.168.0.228
       - domain: donetick.outrunjanko.com

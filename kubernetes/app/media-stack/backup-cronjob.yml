@@ -106,6 +106,8 @@ spec:
                   mountPath: /configs/prowlarr
                 - name: bazarr
                   mountPath: /configs/bazarr
+                - name: cleanuparr
+                  mountPath: /configs/cleanuparr
                 - name: backups
                   mountPath: /backups
                 - name: tmp
@@ -126,6 +128,9 @@ spec:
             - name: bazarr
               persistentVolumeClaim:
                 claimName: bazarr-config-local
+            - name: cleanuparr
+              persistentVolumeClaim:
+                claimName: cleanuparr-config-local
             - name: backups
               persistentVolumeClaim:
                 claimName: media-config-backups

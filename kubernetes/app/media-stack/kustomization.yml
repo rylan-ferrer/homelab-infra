@@ -25,6 +25,9 @@ resources:
   - jellydash/pvc.yml
   - jellydash/deployment.yml
   - jellydash/service.yml
+  - cleanuparr/pvc.yml
+  - cleanuparr/deployment.yml
+  - cleanuparr/service.yml
   - flaresolverr/deployment.yml
   - flaresolverr/service.yml
   - media-mover/configmap.yml

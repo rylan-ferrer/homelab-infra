@@ -1,0 +1,20 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: cleanuparr-svc
+  namespace: media
+  labels:
+    app: cleanuparr
+    app.kubernetes.io/part-of: media-stack
+  annotations:
+    metallb.io/loadBalancerIPs: "192.168.0.229"
+spec:
+  type: LoadBalancer
+  externalTrafficPolicy: Local
+  selector:
+    app: cleanuparr
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
