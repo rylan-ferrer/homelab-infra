@@ -1,12 +1,19 @@
-# Cleanuparr (Seeker & Optional Queue Cleaner)
+# Cleanuparr (Seeker & Queue Cleaner)
 
 Runs in the `media` namespace with persistent local-path SQLite storage on `k3s-worker-2`, backed up daily at `03:30 America/Los_Angeles` by `media-config-backup-w2`.
 
-## Initial Setup
+## Declarative Configuration
 
-1. Open `http://cleanuparr.internal` (`http://192.168.0.229`) and complete the initial admin account setup.
-2. Connect your `*arr` apps under **Settings → Apps**:
-   - **Radarr:** `http://radarr-svc.media.svc.cluster.local` (API key from Radarr **Settings → General** or `media/media-mover-secrets`)
-   - **Sonarr:** `http://sonarr-svc.media.svc.cluster.local` (API key from Sonarr **Settings → General** or `media/media-mover-secrets`)
-3. Enable **Seeker** with conservative rate limits (e.g., 1–2 missing items every 15–30 minutes, plus optional cutoff-unmet upgrades) so Prowlarr indexers aren't rate-limited.
-4. Leave **Queue Cleaner** disabled initially while observing `minimumSeeders=5`. If you later want automated stalled-torrent removal + re-search, connect qBittorrent at `http://qbittorrent-svc.media.svc.cluster.local` and enable **Queue Cleaner**.
+`arr-config-job.yml` (`arr-mediamanagement-config`) idempotently configures Cleanuparr using `CLEANUPARR_API_KEY` from `media/media-mover-secrets`:
+
+- **Apps:** Radarr (`http://radarr-svc.media.svc.cluster.local`, external `http://radarr.internal`, `version: 6`) and Sonarr (`http://sonarr-svc.media.svc.cluster.local`, external `http://sonarr.internal`, `version: 4`)
+- **Download Client:** qBittorrent (`http://qbittorrent-svc.media.svc.cluster.local`, external `http://qbittorrent.internal`, credentials from `QBT_USER` / `QBT_PASSWORD` — empty when cluster subnet auth bypass is enabled)
+- **Seeker:** Enabled every `15m` (`0 */15 * * * ?`), round-robin across Radarr and Sonarr, `proactiveSearchEnabled: true`, `monitoredOnly: true`, `useCutoff: true`, `activeDownloadLimit: 3`, `minCycleTimeDays: 7`, `postReleaseGraceHours: 6` (also handles automatic replacement searches after Queue Cleaner removes a bad download)
+- **Queue Cleaner:** Enabled every `5m` (`0 0/5 * * * ?`) with:
+  - Stall rule **`Public Stalled (30m)`**: `maxStrikes: 6`, `privacyType: Public`, `resetStrikesOnProgress: true`
+  - **Stuck metadata (`metaDL`):** `downloadingMetadataMaxStrikes: 6` (30 minutes)
+  - **Failed imports & errored downloads:** `maxStrikes: 3` (15 minutes, `patternMode: Exclude`)
+
+## Web UI
+
+Open `http://cleanuparr.internal` (`http://192.168.0.229`) with your configured admin account to inspect events, strike counts, Seeker history, or tune rules.

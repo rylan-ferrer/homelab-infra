@@ -60,6 +60,18 @@ spec:
                 secretKeyRef:
                   name: media-mover-secrets
                   key: CLEANUPARR_API_KEY
+            - name: QBT_URL
+              value: http://qbittorrent-svc.media.svc.cluster.local
+            - name: QBT_USER
+              valueFrom:
+                secretKeyRef:
+                  name: media-mover-secrets
+                  key: QBT_USER
+            - name: QBT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: media-mover-secrets
+                  key: QBT_PASSWORD
           resources:
             requests:
               cpu: 50m
@@ -442,10 +454,214 @@ spec:
                       )
                   print("Cleanuparr: updated Seeker config (searchInterval=15m, proactiveSearchEnabled=true, roundRobin=true) and verified")
 
-              qc_cfg = api_call(f"{cleanuparr_url}/api/configuration/queue_cleaner", cleanuparr_key)
-              if qc_cfg.get("enabled") is True:
-                  raise RuntimeError("Cleanuparr: unexpected queue_cleaner.enabled=true")
-              print("Cleanuparr: verified Queue Cleaner remains disabled")
+              # 7. Configure qBittorrent download client & Queue Cleaner (30m stalled / 30m metadata / 15m failed-import & errored)
+              qbt_url = os.environ["QBT_URL"].rstrip("/")
+              qbt_user = os.environ.get("QBT_USER", "").strip()
+              qbt_password = os.environ.get("QBT_PASSWORD", "").strip()
+
+              qbt_ext_url = "http://qbittorrent.internal"
+              qbt_payload = {
+                  "enabled": True,
+                  "name": "qBittorrent",
+                  "typeName": "qBittorrent",
+                  "host": qbt_url,
+                  "username": qbt_user,
+                  "password": qbt_password,
+                  "httpAuthType": "Basic",
+                  "externalUrl": qbt_ext_url,
+              }
+              dc_cfg = api_call(f"{cleanuparr_url}/api/configuration/download_client", cleanuparr_key)
+              dc_clients = dc_cfg.get("clients") or []
+              existing_qbt = next(
+                  (
+                      c for c in dc_clients
+                      if c.get("name") == "qBittorrent" or str(c.get("host", "")).rstrip("/") == qbt_url
+                  ),
+                  None,
+              )
+              if existing_qbt is None:
+                  api_call(
+                      f"{cleanuparr_url}/api/configuration/download_client/test",
+                      cleanuparr_key,
+                      method="POST",
+                      payload={
+                          "typeName": "qBittorrent",
+                          "host": qbt_url,
+                          "username": qbt_user,
+                          "password": qbt_password,
+                          "httpAuthType": "Basic",
+                      },
+                  )
+                  created_dc = api_call(
+                      f"{cleanuparr_url}/api/configuration/download_client",
+                      cleanuparr_key,
+                      method="POST",
+                      payload=qbt_payload,
+                  )
+                  print(f"Cleanuparr: tested and created qBittorrent download client ({created_dc.get('id')})")
+              else:
+                  qbt_same = (
+                      existing_qbt.get("enabled") is True
+                      and existing_qbt.get("name") == "qBittorrent"
+                      and existing_qbt.get("typeName") == "qBittorrent"
+                      and str(existing_qbt.get("host", "")).rstrip("/") == qbt_url
+                      and existing_qbt.get("username") == qbt_user
+                      and str(existing_qbt.get("externalUrl") or "").rstrip("/") == qbt_ext_url
+                  )
+                  if qbt_same:
+                      print("Cleanuparr: qBittorrent download client is already configured (unchanged)")
+                  else:
+                      dc_id = existing_qbt["id"]
+                      api_call(
+                          f"{cleanuparr_url}/api/configuration/download_client/test",
+                          cleanuparr_key,
+                          method="POST",
+                          payload={
+                              "typeName": "qBittorrent",
+                              "host": qbt_url,
+                              "username": qbt_user,
+                              "password": qbt_password,
+                              "httpAuthType": "Basic",
+                              "clientId": dc_id,
+                          },
+                      )
+                      api_call(
+                          f"{cleanuparr_url}/api/configuration/download_client/{dc_id}",
+                          cleanuparr_key,
+                          method="PUT",
+                          payload=qbt_payload,
+                      )
+                      print(f"Cleanuparr: tested and updated qBittorrent download client ({dc_id})")
+
+              qc_cur = api_call(f"{cleanuparr_url}/api/configuration/queue_cleaner", cleanuparr_key)
+              qc_desired = {
+                  "enabled": True,
+                  "cronExpression": "0 0/5 * * * ?",
+                  "useAdvancedScheduling": False,
+                  "failedImport": {
+                      "maxStrikes": 3,
+                      "ignorePrivate": False,
+                      "deletePrivate": False,
+                      "skipIfNotFoundInClient": True,
+                      "patterns": [],
+                      "patternMode": "Exclude",
+                      "changeCategory": False,
+                      "forceImport": False,
+                      "forceImportMaxTries": 3,
+                  },
+                  "ignoredDownloads": qc_cur.get("ignoredDownloads") or [],
+                  "processNoContentId": False,
+                  "downloadingMetadataMaxStrikes": 6,
+                  "errored": {
+                      "maxStrikes": 3,
+                      "ignorePrivate": False,
+                      "deletePrivate": False,
+                      "changeCategory": False,
+                  },
+              }
+
+              def qc_comparable(cfg):
+                  fi = cfg.get("failedImport") or {}
+                  er = cfg.get("errored") or {}
+                  return {
+                      "enabled": cfg.get("enabled"),
+                      "cronExpression": cfg.get("cronExpression"),
+                      "useAdvancedScheduling": cfg.get("useAdvancedScheduling"),
+                      "failedImport": {
+                          "maxStrikes": fi.get("maxStrikes"),
+                          "ignorePrivate": fi.get("ignorePrivate"),
+                          "deletePrivate": fi.get("deletePrivate"),
+                          "skipIfNotFoundInClient": fi.get("skipIfNotFoundInClient"),
+                          "patterns": sorted(fi.get("patterns") or []),
+                          "patternMode": fi.get("patternMode"),
+                          "changeCategory": fi.get("changeCategory"),
+                          "forceImport": fi.get("forceImport"),
+                          "forceImportMaxTries": fi.get("forceImportMaxTries"),
+                      },
+                      "ignoredDownloads": sorted(cfg.get("ignoredDownloads") or []),
+                      "processNoContentId": cfg.get("processNoContentId"),
+                      "downloadingMetadataMaxStrikes": cfg.get("downloadingMetadataMaxStrikes"),
+                      "errored": {
+                          "maxStrikes": er.get("maxStrikes"),
+                          "ignorePrivate": er.get("ignorePrivate"),
+                          "deletePrivate": er.get("deletePrivate"),
+                          "changeCategory": er.get("changeCategory"),
+                      },
+                  }
+
+              if qc_comparable(qc_cur) == qc_comparable(qc_desired):
+                  print("Cleanuparr: Queue Cleaner config is already up to date (unchanged)")
+              else:
+                  api_call(
+                      f"{cleanuparr_url}/api/configuration/queue_cleaner",
+                      cleanuparr_key,
+                      method="PUT",
+                      payload=qc_desired,
+                  )
+                  qc_ver = api_call(f"{cleanuparr_url}/api/configuration/queue_cleaner", cleanuparr_key)
+                  if qc_comparable(qc_ver) != qc_comparable(qc_desired):
+                      raise RuntimeError(
+                          f"Cleanuparr: Queue Cleaner verification mismatch: cur={qc_comparable(qc_ver)} desired={qc_comparable(qc_desired)}"
+                      )
+                  print("Cleanuparr: enabled Queue Cleaner (5m schedule, metadata=6 strikes, failedImport=3, errored=3) and verified")
+
+              stall_desired = {
+                  "name": "Public Stalled (30m)",
+                  "enabled": True,
+                  "maxStrikes": 6,
+                  "privacyType": "Public",
+                  "contentType": "All",
+                  "minCompletionPercentage": 0,
+                  "maxCompletionPercentage": 100,
+                  "deletePrivateTorrentsFromClient": False,
+                  "changeCategory": False,
+                  "resetStrikesOnProgress": True,
+                  "minimumProgress": None,
+              }
+
+              def stall_comparable(rule):
+                  mp = rule.get("minimumProgress")
+                  return {
+                      "name": rule.get("name"),
+                      "enabled": rule.get("enabled"),
+                      "maxStrikes": rule.get("maxStrikes"),
+                      "privacyType": rule.get("privacyType"),
+                      "contentType": rule.get("contentType"),
+                      "minCompletionPercentage": rule.get("minCompletionPercentage"),
+                      "maxCompletionPercentage": rule.get("maxCompletionPercentage"),
+                      "deletePrivateTorrentsFromClient": rule.get("deletePrivateTorrentsFromClient"),
+                      "changeCategory": rule.get("changeCategory"),
+                      "resetStrikesOnProgress": rule.get("resetStrikesOnProgress"),
+                      "minimumProgress": mp if mp not in ("", None) else None,
+                  }
+
+              stall_rules = api_call(f"{cleanuparr_url}/api/queue-rules/stall", cleanuparr_key) or []
+              existing_stall = next((r for r in stall_rules if r.get("name") == stall_desired["name"]), None)
+              if existing_stall is None:
+                  api_call(
+                      f"{cleanuparr_url}/api/queue-rules/stall",
+                      cleanuparr_key,
+                      method="POST",
+                      payload=stall_desired,
+                  )
+                  print(f"Cleanuparr: created stall rule '{stall_desired['name']}'")
+              elif stall_comparable(existing_stall) == stall_comparable(stall_desired):
+                  print(f"Cleanuparr: stall rule '{stall_desired['name']}' is already up to date (unchanged)")
+              else:
+                  rule_id = existing_stall["id"]
+                  api_call(
+                      f"{cleanuparr_url}/api/queue-rules/stall/{rule_id}",
+                      cleanuparr_key,
+                      method="PUT",
+                      payload={**stall_desired, "id": rule_id},
+                  )
+                  print(f"Cleanuparr: updated stall rule '{stall_desired['name']}' ({rule_id})")
+
+              stall_ver = api_call(f"{cleanuparr_url}/api/queue-rules/stall", cleanuparr_key) or []
+              ver_rule = next((r for r in stall_ver if r.get("name") == stall_desired["name"]), None)
+              if ver_rule is None or ver_rule.get("enabled") is not True or ver_rule.get("maxStrikes") != 6:
+                  raise RuntimeError(f"Cleanuparr: stall rule verification failed: {ver_rule}")
+              print(f"Cleanuparr: verified stall rule '{stall_desired['name']}' (enabled=true, maxStrikes=6)")
 
               for inst_name, inst_id in cleanuparr_instance_ids.items():
                   preview = api_call(f"{cleanuparr_url}/api/seeker/preview/{inst_id}", cleanuparr_key)
