@@ -23,10 +23,11 @@ resource "proxmox_virtual_environment_vm" "worker" {
   }
 
   memory {
-    dedicated = [10240, 10240, 10240, 10240][count.index]
-    # Enable VirtIO memory ballooning (4 GiB floor) on non-VFIO workers to relieve host RAM/swap.
-    # Keep floating = 0 on k3s-worker-2 (index 1) because hostpci0 Intel GPU passthrough pins DMA memory.
-    floating = count.index == 1 ? 0 : 4096
+    # Fixed memory with ballooning disabled: Proxmox pvestatd autoballooning starves swapless k3s
+    # workers (caused worker-1 probe stalls and worker-3 global_oom on Minecraft). worker-1 uses
+    # 8 GiB fixed to leave headroom on node1 alongside k3s-cp-1 and SSD NFS exports.
+    dedicated = [8192, 10240, 10240, 10240][count.index]
+    floating  = 0
   }
 
   disk {
