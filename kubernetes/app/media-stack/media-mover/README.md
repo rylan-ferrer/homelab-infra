@@ -17,6 +17,8 @@ kubectl create secret generic media-mover-secrets \
   --from-literal=JELLYFIN_API_KEY='<jellyfin-api-key>' \
   --from-literal=RADARR_API_KEY='<radarr-api-key>' \
   --from-literal=SONARR_API_KEY='<sonarr-api-key>' \
+  --from-literal=PROWLARR_API_KEY='<prowlarr-api-key>' \
+  --from-literal=CLEANUPARR_API_KEY='<64-hex-char-key>' \
   --from-literal=SEERR_API_KEY='<seerr-api-key>' \
   --from-literal=QBT_USER='<qbt-username>' \
   --from-literal=QBT_PASSWORD='<qbt-password>'

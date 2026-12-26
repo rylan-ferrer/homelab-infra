@@ -34,6 +34,10 @@ spec:
               value: http://radarr-svc.media.svc.cluster.local
             - name: SONARR_URL
               value: http://sonarr-svc.media.svc.cluster.local
+            - name: PROWLARR_URL
+              value: http://prowlarr-svc.media.svc.cluster.local
+            - name: PROWLARR_MIN_SEEDERS
+              value: "5"
             - name: RADARR_API_KEY
               valueFrom:
                 secretKeyRef:
@@ -44,6 +48,18 @@ spec:
                 secretKeyRef:
                   name: media-mover-secrets
                   key: SONARR_API_KEY
+            - name: PROWLARR_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: media-mover-secrets
+                  key: PROWLARR_API_KEY
+            - name: CLEANUPARR_URL
+              value: http://cleanuparr-svc.media.svc.cluster.local
+            - name: CLEANUPARR_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: media-mover-secrets
+                  key: CLEANUPARR_API_KEY
           resources:
             requests:
               cpu: 50m
@@ -93,20 +109,21 @@ spec:
                       headers["Content-Type"] = "application/json"
                   req = urllib.request.Request(url, data=data, headers=headers, method=method)
                   with urllib.request.urlopen(req, timeout=15) as resp:
-                      return json.loads(resp.read().decode("utf-8"))
+                      raw = resp.read().decode("utf-8").strip()
+                      return json.loads(raw) if raw else None
 
-              def wait_ready(name, base_url, api_key, timeout_sec=300):
+              def wait_ready(name, base_url, api_key, api_ver="v3", timeout_sec=300):
                   deadline = time.monotonic() + timeout_sec
                   last_err = None
                   while time.monotonic() < deadline:
                       try:
-                          st = api_call(f"{base_url}/api/v3/system/status", api_key)
+                          st = api_call(f"{base_url}/api/{api_ver}/system/status", api_key)
                           print(f"{name}: ready (version {st.get('version')})")
                           return
                       except Exception as exc:
                           last_err = exc
                           time.sleep(5)
-                  raise RuntimeError(f"{name}: timed out waiting for /api/v3/system/status: {last_err}")
+                  raise RuntimeError(f"{name}: timed out waiting for /api/{api_ver}/system/status: {last_err}")
 
               for name, base_url, api_key, field in TARGETS:
                   if not api_key:
@@ -125,3 +142,322 @@ spec:
                   if verified.get(field) is not True:
                       raise RuntimeError(f"{name}: verification failed, {field}={verified.get(field)!r}")
                   print(f"{name}: updated {field} -> true and verified")
+
+              prowlarr_url = os.environ["PROWLARR_URL"].rstrip("/")
+              prowlarr_key = os.environ["PROWLARR_API_KEY"].strip()
+              min_seeders = int(os.environ.get("PROWLARR_MIN_SEEDERS", "5"))
+              if not prowlarr_key:
+                  raise RuntimeError("Prowlarr: API key is empty")
+              if min_seeders < 1:
+                  raise RuntimeError(f"Prowlarr: PROWLARR_MIN_SEEDERS must be >= 1, got {min_seeders}")
+
+              wait_ready("Prowlarr", prowlarr_url, prowlarr_key, api_ver="v1")
+
+              # 1. Ensure Standard Sync Profile has minimumSeeders == min_seeders
+              profiles = api_call(f"{prowlarr_url}/api/v1/appprofile", prowlarr_key)
+              std_profile = next((p for p in profiles if p.get("name") == "Standard"), None)
+              if std_profile is None:
+                  raise RuntimeError("Prowlarr: 'Standard' app profile not found")
+
+              needs_sync = False
+              if std_profile.get("minimumSeeders") != min_seeders:
+                  std_profile["minimumSeeders"] = min_seeders
+                  api_call(
+                      f"{prowlarr_url}/api/v1/appprofile/{std_profile['id']}",
+                      prowlarr_key,
+                      method="PUT",
+                      payload=std_profile,
+                  )
+                  print(f"Prowlarr: updated Standard profile minimumSeeders -> {min_seeders}")
+                  needs_sync = True
+              else:
+                  print(f"Prowlarr: Standard profile minimumSeeders is already {min_seeders} (unchanged)")
+
+              # 2. Ensure Radarr and Sonarr applications use fullSync
+              app_keys = {
+                  "Radarr": os.environ["RADARR_API_KEY"].strip(),
+                  "Sonarr": os.environ["SONARR_API_KEY"].strip(),
+              }
+              apps = api_call(f"{prowlarr_url}/api/v1/applications", prowlarr_key)
+              for app in apps:
+                  impl = app.get("implementation")
+                  if impl not in app_keys:
+                      continue
+                  if app.get("syncLevel") == "fullSync":
+                      print(f"Prowlarr: application {app['name']} syncLevel is already fullSync (unchanged)")
+                      continue
+                  app["syncLevel"] = "fullSync"
+                  for field in app.get("fields", []):
+                      if field.get("name") == "apiKey":
+                          field["value"] = app_keys[impl]
+                  api_call(
+                      f"{prowlarr_url}/api/v1/applications/{app['id']}",
+                      prowlarr_key,
+                      method="PUT",
+                      payload=app,
+                  )
+                  print(f"Prowlarr: updated application {app['name']} syncLevel -> fullSync")
+                  needs_sync = True
+
+              # 3. Trigger ApplicationIndexerSync if anything changed or any Arr indexer drifted
+              def mismatched_indexers(base_url, api_key):
+                  bad = []
+                  for idx in api_call(f"{base_url}/api/v3/indexer", api_key):
+                      if idx.get("protocol") != "torrent" or "(Prowlarr)" not in idx.get("name", ""):
+                          continue
+                      val = next(
+                          (f.get("value") for f in idx.get("fields", []) if f.get("name") == "minimumSeeders"),
+                          None,
+                      )
+                      if val != min_seeders:
+                          bad.append((idx["name"], val))
+                  return bad
+
+              arr_endpoints = [
+                  ("Radarr", os.environ["RADARR_URL"].rstrip("/"), app_keys["Radarr"]),
+                  ("Sonarr", os.environ["SONARR_URL"].rstrip("/"), app_keys["Sonarr"]),
+              ]
+              if not needs_sync:
+                  for _, url, key in arr_endpoints:
+                      if mismatched_indexers(url, key):
+                          needs_sync = True
+                          break
+
+              if needs_sync:
+                  cmd = api_call(
+                      f"{prowlarr_url}/api/v1/command",
+                      prowlarr_key,
+                      method="POST",
+                      payload={"name": "ApplicationIndexerSync"},
+                  )
+                  cmd_id = cmd["id"]
+                  deadline = time.monotonic() + 180
+                  while time.monotonic() < deadline:
+                      st = api_call(f"{prowlarr_url}/api/v1/command/{cmd_id}", prowlarr_key)
+                      status = st.get("status")
+                      if status == "completed":
+                          print("Prowlarr: ApplicationIndexerSync completed")
+                          break
+                      if status in ("failed", "aborted"):
+                          raise RuntimeError(f"Prowlarr: ApplicationIndexerSync ended with status={status}")
+                      time.sleep(2)
+                  else:
+                      raise RuntimeError("Prowlarr: timed out waiting for ApplicationIndexerSync")
+
+              # 4. Fallback-patch any Prowlarr torrent indexers skipped during sync (e.g. upstream backoff)
+              for name, url, key in arr_endpoints:
+                  for idx in api_call(f"{url}/api/v3/indexer", key):
+                      if idx.get("protocol") != "torrent" or "(Prowlarr)" not in idx.get("name", ""):
+                          continue
+                      ms_field = next((f for f in idx.get("fields", []) if f.get("name") == "minimumSeeders"), None)
+                      if ms_field is None or ms_field.get("value") == min_seeders:
+                          continue
+                      ms_field["value"] = min_seeders
+                      api_call(
+                          f"{url}/api/v3/indexer/{idx['id']}?forceSave=true",
+                          key,
+                          method="PUT",
+                          payload=idx,
+                      )
+                      print(f"{name}: force-saved {idx['name']} minimumSeeders -> {min_seeders} (skipped by Prowlarr sync)")
+
+              # 5. Verify all Prowlarr-managed indexers in Radarr and Sonarr
+              for name, url, key in arr_endpoints:
+                  bad = mismatched_indexers(url, key)
+                  if bad:
+                      raise RuntimeError(f"{name}: indexers not at minimumSeeders={min_seeders}: {bad}")
+                  print(f"{name}: verified all Prowlarr torrent indexers have minimumSeeders={min_seeders}")
+
+              # 6. Configure Cleanuparr (Radarr + Sonarr instances and Seeker; leave Queue Cleaner disabled)
+              cleanuparr_url = os.environ["CLEANUPARR_URL"].rstrip("/")
+              cleanuparr_key = os.environ["CLEANUPARR_API_KEY"].strip()
+              if not cleanuparr_key:
+                  raise RuntimeError("Cleanuparr: API key is empty")
+
+              deadline = time.monotonic() + 300
+              last_err = None
+              while time.monotonic() < deadline:
+                  try:
+                      with urllib.request.urlopen(f"{cleanuparr_url}/health/ready", timeout=10) as resp:
+                          if resp.status == 200:
+                              print("Cleanuparr: ready")
+                              break
+                  except Exception as exc:
+                      last_err = exc
+                  time.sleep(5)
+              else:
+                  raise RuntimeError(f"Cleanuparr: timed out waiting for /health/ready: {last_err}")
+
+              cleanuparr_targets = [
+                  ("radarr", "Radarr", os.environ["RADARR_URL"].rstrip("/"), "http://radarr.internal", 6, app_keys["Radarr"]),
+                  ("sonarr", "Sonarr", os.environ["SONARR_URL"].rstrip("/"), "http://sonarr.internal", 4, app_keys["Sonarr"]),
+              ]
+              cleanuparr_instance_ids = {}
+              for app_type, inst_name, inst_url, ext_url, api_ver, inst_key in cleanuparr_targets:
+                  cfg = api_call(f"{cleanuparr_url}/api/configuration/{app_type}", cleanuparr_key)
+                  instances = cfg.get("instances") or []
+                  existing = next(
+                      (
+                          i for i in instances
+                          if i.get("name") == inst_name or str(i.get("url", "")).rstrip("/") == inst_url
+                      ),
+                      None,
+                  )
+                  desired_payload = {
+                      "enabled": True,
+                      "name": inst_name,
+                      "url": inst_url,
+                      "externalUrl": ext_url,
+                      "apiKey": inst_key,
+                      "version": api_ver,
+                  }
+                  if existing is None:
+                      api_call(
+                          f"{cleanuparr_url}/api/configuration/{app_type}/instances/test",
+                          cleanuparr_key,
+                          method="POST",
+                          payload={"url": inst_url, "apiKey": inst_key, "version": api_ver},
+                      )
+                      created = api_call(
+                          f"{cleanuparr_url}/api/configuration/{app_type}/instances",
+                          cleanuparr_key,
+                          method="POST",
+                          payload=desired_payload,
+                      )
+                      inst_id = created["id"]
+                      print(f"Cleanuparr: tested and created {inst_name} instance ({inst_id})")
+                  else:
+                      inst_id = existing["id"]
+                      same = (
+                          existing.get("enabled") is True
+                          and existing.get("name") == inst_name
+                          and str(existing.get("url", "")).rstrip("/") == inst_url
+                          and str(existing.get("externalUrl") or "").rstrip("/") == ext_url
+                          and float(existing.get("version", -1)) == float(api_ver)
+                      )
+                      if same:
+                          print(f"Cleanuparr: {inst_name} instance is already configured (unchanged)")
+                      else:
+                          api_call(
+                              f"{cleanuparr_url}/api/configuration/{app_type}/instances/test",
+                              cleanuparr_key,
+                              method="POST",
+                              payload={"url": inst_url, "apiKey": inst_key, "version": api_ver, "instanceId": inst_id},
+                          )
+                          api_call(
+                              f"{cleanuparr_url}/api/configuration/{app_type}/instances/{inst_id}",
+                              cleanuparr_key,
+                              method="PUT",
+                              payload=desired_payload,
+                          )
+                          print(f"Cleanuparr: tested and updated {inst_name} instance ({inst_id})")
+                  cleanuparr_instance_ids[inst_name] = inst_id
+
+              seeker_cur = api_call(f"{cleanuparr_url}/api/configuration/seeker", cleanuparr_key)
+              cur_inst_by_id = {
+                  i["arrInstanceId"]: i for i in (seeker_cur.get("instances") or []) if "arrInstanceId" in i
+              }
+
+              def build_seeker_instance(inst_id):
+                  cur = cur_inst_by_id.get(inst_id, {})
+                  return {
+                      "arrInstanceId": inst_id,
+                      "enabled": True,
+                      "skipTags": cur.get("skipTags", []),
+                      "includeTags": cur.get("includeTags", []),
+                      "activeDownloadLimit": 3,
+                      "ignoreStruckDownloads": cur.get("ignoreStruckDownloads", False),
+                      "minCycleTimeDays": 7,
+                      "monitoredOnly": True,
+                      "useCutoff": True,
+                      "useCustomFormatScore": cur.get("useCustomFormatScore", False),
+                      "recentGrabWindowHours": 24,
+                      "sonarrSearchMode": cur.get("sonarrSearchMode", "Auto"),
+                      "radarrReleaseGate": cur.get("radarrReleaseGate", "ReleaseDate"),
+                      "restUnitsEnabled": cur.get("restUnitsEnabled", False),
+                      "restMaxDays": cur.get("restMaxDays", 30),
+                  }
+
+              seeker_desired = {
+                  "searchEnabled": True,
+                  "searchInterval": 15,
+                  "proactiveSearchEnabled": True,
+                  "selectionStrategy": seeker_cur.get("selectionStrategy", "BalancedWeighted"),
+                  "useRoundRobin": True,
+                  "postReleaseGraceHours": 6,
+                  "quietHoursEnabled": seeker_cur.get("quietHoursEnabled", False),
+                  "quietHoursStart": seeker_cur.get("quietHoursStart", "23:00:00"),
+                  "quietHoursEnd": seeker_cur.get("quietHoursEnd", "07:00:00"),
+                  "instances": [
+                      build_seeker_instance(cleanuparr_instance_ids[inst_name])
+                      for _, inst_name, *_ in cleanuparr_targets
+                  ],
+              }
+
+              def seeker_comparable(cfg):
+                  insts = {}
+                  for i in cfg.get("instances") or []:
+                      insts[i.get("arrInstanceId")] = {
+                          "enabled": i.get("enabled"),
+                          "skipTags": sorted(i.get("skipTags") or []),
+                          "includeTags": sorted(i.get("includeTags") or []),
+                          "activeDownloadLimit": i.get("activeDownloadLimit"),
+                          "ignoreStruckDownloads": i.get("ignoreStruckDownloads"),
+                          "minCycleTimeDays": i.get("minCycleTimeDays"),
+                          "monitoredOnly": i.get("monitoredOnly"),
+                          "useCutoff": i.get("useCutoff"),
+                          "useCustomFormatScore": i.get("useCustomFormatScore"),
+                          "recentGrabWindowHours": i.get("recentGrabWindowHours"),
+                          "sonarrSearchMode": i.get("sonarrSearchMode"),
+                          "radarrReleaseGate": i.get("radarrReleaseGate"),
+                          "restUnitsEnabled": i.get("restUnitsEnabled"),
+                          "restMaxDays": i.get("restMaxDays"),
+                      }
+                  return {
+                      "searchEnabled": cfg.get("searchEnabled"),
+                      "searchInterval": cfg.get("searchInterval"),
+                      "proactiveSearchEnabled": cfg.get("proactiveSearchEnabled"),
+                      "selectionStrategy": cfg.get("selectionStrategy"),
+                      "useRoundRobin": cfg.get("useRoundRobin"),
+                      "postReleaseGraceHours": cfg.get("postReleaseGraceHours"),
+                      "quietHoursEnabled": cfg.get("quietHoursEnabled"),
+                      "quietHoursStart": cfg.get("quietHoursStart"),
+                      "quietHoursEnd": cfg.get("quietHoursEnd"),
+                      "instances": insts,
+                  }
+
+              if seeker_comparable(seeker_cur) == seeker_comparable(seeker_desired):
+                  print("Cleanuparr: Seeker config is already up to date (unchanged)")
+              else:
+                  api_call(
+                      f"{cleanuparr_url}/api/configuration/seeker",
+                      cleanuparr_key,
+                      method="PUT",
+                      payload=seeker_desired,
+                  )
+                  seeker_ver = api_call(f"{cleanuparr_url}/api/configuration/seeker", cleanuparr_key)
+                  if seeker_comparable(seeker_ver) != seeker_comparable(seeker_desired):
+                      raise RuntimeError(
+                          f"Cleanuparr: Seeker verification mismatch: cur={seeker_comparable(seeker_ver)} desired={seeker_comparable(seeker_desired)}"
+                      )
+                  print("Cleanuparr: updated Seeker config (searchInterval=15m, proactiveSearchEnabled=true, roundRobin=true) and verified")
+
+              qc_cfg = api_call(f"{cleanuparr_url}/api/configuration/queue_cleaner", cleanuparr_key)
+              if qc_cfg.get("enabled") is True:
+                  raise RuntimeError("Cleanuparr: unexpected queue_cleaner.enabled=true")
+              print("Cleanuparr: verified Queue Cleaner remains disabled")
+
+              for inst_name, inst_id in cleanuparr_instance_ids.items():
+                  preview = api_call(f"{cleanuparr_url}/api/seeker/preview/{inst_id}", cleanuparr_key)
+                  if isinstance(preview, list):
+                      summary = f"{len(preview)} candidates"
+                  elif isinstance(preview, dict):
+                      keys = ("items", "candidates", "records", "missing", "entries")
+                      found = next((preview[k] for k in keys if isinstance(preview.get(k), list)), None)
+                      if found is not None:
+                          summary = f"{len(found)} items"
+                      else:
+                          summary = json.dumps({k: v for k, v in preview.items() if isinstance(v, (int, str, bool))})
+                  else:
+                      summary = repr(preview)
+                  print(f"Cleanuparr: Seeker preview OK for {inst_name} ({summary})")
