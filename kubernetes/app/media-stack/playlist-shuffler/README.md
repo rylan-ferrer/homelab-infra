@@ -11,7 +11,7 @@ In Jellyfin Web (**⋮ → Edit Metadata**), add any of the following (case-inse
 | Method | Value | Shuffle Mode |
 | --- | --- | --- |
 | **Tag** | `shuffle` | Standard random shuffle (Fisher-Yates; avoids repeating the previous first item when ≥ 2 items) |
-| **Tag** | `shuffle:balanced` | Interleaves by `SeriesId` / `AlbumId` to avoid back-to-back episodes from the same show/album |
+| **Tag** | `shuffle:balanced` | Shuffled round-robin by `SeriesId` / `AlbumId` — gives every show equal turns near the top and avoids back-to-back episodes from the same show |
 | **Tag** | `shuffle:unwatched` | Shuffles unwatched items to the front, followed by shuffled watched items |
 | **Tag** | `shuffle:least-played` | Favors lowest play count / least recently played items with randomized tie-breaking |
 | **Overview marker** | `[shuffle]`, `[shuffle:balanced]`, `[shuffle:unwatched]`, `[shuffle:least-played]` | Same modes via playlist description |

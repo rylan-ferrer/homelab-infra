@@ -307,15 +307,16 @@ data:
             result = []
             last_group = None
             while groups:
-                eligible = [g for g in groups if g != last_group]
-                candidates = eligible if eligible else list(groups.keys())
-                max_len = max(len(groups[g]) for g in candidates)
-                best_groups = [g for g in candidates if len(groups[g]) == max_len]
-                chosen = rng.choice(best_groups)
-                result.append(groups[chosen].pop())
-                if not groups[chosen]:
-                    del groups[chosen]
-                last_group = chosen
+                round_groups = list(groups.keys())
+                rng.shuffle(round_groups)
+                if last_group is not None and len(round_groups) >= 2 and round_groups[0] == last_group:
+                    swap_idx = rng.randrange(1, len(round_groups))
+                    round_groups[0], round_groups[swap_idx] = round_groups[swap_idx], round_groups[0]
+                for g in round_groups:
+                    result.append(groups[g].pop())
+                    last_group = g
+                    if not groups[g]:
+                        del groups[g]
             return result
 
         has_alt = prev_first_id is not None and len({i["id"] for i in items}) >= 2
@@ -659,6 +660,8 @@ data:
                 continue
 
             if respect_in_use and st.get("in_use"):
+                if items_changed:
+                    st["dirty"] = True
                 if manual_target:
                     summary["skipped"].append({"id": pid, "name": st["name"], "reason": "playlist currently playing"})
                 continue
