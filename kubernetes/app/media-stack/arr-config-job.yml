@@ -144,16 +144,45 @@ spec:
                   cfg = api_call(f"{base_url}/api/v3/config/mediamanagement", api_key)
                   if field not in cfg:
                       raise RuntimeError(f"{name}: expected field '{field}' not found in mediamanagement config")
-                  if cfg.get(field) is True:
-                      print(f"{name}: {field} is already true (unchanged)")
-                      continue
-                  cfg[field] = True
-                  cfg_id = cfg["id"]
-                  api_call(f"{base_url}/api/v3/config/mediamanagement/{cfg_id}", api_key, method="PUT", payload=cfg)
-                  verified = api_call(f"{base_url}/api/v3/config/mediamanagement", api_key)
-                  if verified.get(field) is not True:
-                      raise RuntimeError(f"{name}: verification failed, {field}={verified.get(field)!r}")
-                  print(f"{name}: updated {field} -> true and verified")
+                  changed = []
+                  if cfg.get(field) is not True:
+                      cfg[field] = True
+                      changed.append(f"{field}->true")
+                  if cfg.get("downloadPropersAndRepacks") != "doNotUpgrade":
+                      cfg["downloadPropersAndRepacks"] = "doNotUpgrade"
+                      changed.append("downloadPropersAndRepacks->doNotUpgrade")
+                  if not changed:
+                      print(f"{name}: {field}=true, downloadPropersAndRepacks=doNotUpgrade (unchanged)")
+                  else:
+                      cfg_id = cfg["id"]
+                      api_call(f"{base_url}/api/v3/config/mediamanagement/{cfg_id}", api_key, method="PUT", payload=cfg)
+                      verified = api_call(f"{base_url}/api/v3/config/mediamanagement", api_key)
+                      if verified.get(field) is not True:
+                          raise RuntimeError(f"{name}: verification failed, {field}={verified.get(field)!r}")
+                      if verified.get("downloadPropersAndRepacks") != "doNotUpgrade":
+                          raise RuntimeError(
+                              f"{name}: verification failed, downloadPropersAndRepacks={verified.get('downloadPropersAndRepacks')!r}"
+                          )
+                      print(f"{name}: updated {', '.join(changed)} and verified")
+
+                  # Disable upgradeAllowed across all quality profiles to prevent duplicate re-downloads
+                  profiles = api_call(f"{base_url}/api/v3/qualityprofile", api_key)
+                  for prof in profiles:
+                      if prof.get("upgradeAllowed") is False:
+                          continue
+                      prof["upgradeAllowed"] = False
+                      api_call(
+                          f"{base_url}/api/v3/qualityprofile/{prof['id']}",
+                          api_key,
+                          method="PUT",
+                          payload=prof,
+                      )
+                      print(f"{name}: disabled upgradeAllowed on quality profile '{prof.get('name')}' (id={prof['id']})")
+                  profiles_ver = api_call(f"{base_url}/api/v3/qualityprofile", api_key)
+                  still_upgrading = [p.get("name") for p in profiles_ver if p.get("upgradeAllowed") is not False]
+                  if still_upgrading:
+                      raise RuntimeError(f"{name}: profiles still have upgradeAllowed=true: {still_upgrading}")
+                  print(f"{name}: verified all {len(profiles_ver)} quality profiles have upgradeAllowed=false")
 
               prowlarr_url = os.environ["PROWLARR_URL"].rstrip("/")
               prowlarr_key = os.environ["PROWLARR_API_KEY"].strip()
@@ -381,7 +410,7 @@ spec:
                       "ignoreStruckDownloads": cur.get("ignoreStruckDownloads", False),
                       "minCycleTimeDays": 7,
                       "monitoredOnly": True,
-                      "useCutoff": True,
+                      "useCutoff": False,
                       "useCustomFormatScore": cur.get("useCustomFormatScore", False),
                       "recentGrabWindowHours": 24,
                       "sonarrSearchMode": cur.get("sonarrSearchMode", "Auto"),
@@ -454,7 +483,9 @@ spec:
                       )
                   print("Cleanuparr: updated Seeker config (searchInterval=15m, proactiveSearchEnabled=true, roundRobin=true) and verified")
 
-              # 7. Configure qBittorrent download client & Queue Cleaner (30m stalled / 30m metadata / 15m failed-import & errored)
+              # 7. Configure qBittorrent download client & Queue Cleaner
+              # Exclude /staging/ paths from failedImport strikes so completed downloads
+              # staged on SSD while media-mover waits for Jellyfin idleness are never deleted/re-grabbed.
               qbt_url = os.environ["QBT_URL"].rstrip("/")
               qbt_user = os.environ.get("QBT_USER", "").strip()
               qbt_password = os.environ.get("QBT_PASSWORD", "").strip()
@@ -543,7 +574,7 @@ spec:
                       "ignorePrivate": False,
                       "deletePrivate": False,
                       "skipIfNotFoundInClient": True,
-                      "patterns": [],
+                      "patterns": ["/staging/complete", "/staging/incomplete"],
                       "patternMode": "Exclude",
                       "changeCategory": False,
                       "forceImport": False,
