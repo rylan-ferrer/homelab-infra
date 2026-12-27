@@ -64,6 +64,12 @@ spec:
               value: "60"
             - name: CHUNK_SIZE
               value: "50"
+            - name: SYNC_SHOWS_TAG
+              value: sync-shows
+            - name: SYNC_INTERVAL_SEC
+              value: "300"
+            - name: SYNC_INCLUDE_SPECIALS
+              value: "false"
             - name: SNAPSHOT_DIR
               value: /tmp/snapshots
             - name: STATUS_PORT

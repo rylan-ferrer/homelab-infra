@@ -16,13 +16,15 @@ In Jellyfin Web (**⋮ → Edit Metadata**), add any of the following (case-inse
 | **Tag** | `shuffle:least-played` | Favors lowest play count / least recently played items with randomized tie-breaking |
 | **Overview marker** | `[shuffle]`, `[shuffle:balanced]`, `[shuffle:unwatched]`, `[shuffle:least-played]` | Same modes via playlist description |
 | **Env allowlist** | `PLAYLIST_ALLOWLIST="Name 1,<playlist-id>"` | Uses `DEFAULT_MODE` |
+| **Auto-sync Tag** | `sync-shows` | Automatically adds newly imported episodes (non-specials) from every show already in the playlist |
+| **Auto-sync Overview** | `[sync-shows]` | Same auto-sync opt-in via playlist description (can be combined with any shuffle mode or used standalone) |
 
 ## Jellyfin Web One-Click Buttons
 
 [jellyfin-web-buttons.js](./jellyfin-web-buttons.js) is loaded into Jellyfin Web via `n00bcodr`'s **JavaScript Injector** plugin (`Dashboard → Plugins → JavaScript Injector`, script name `"Playlist Auto-Shuffle Buttons"`). It adds one-click toggle pills in two places:
 
-- **Playlist detail page** (`Auto-Shuffle: Off | Random | Balanced | Unwatched | Least Played`) — updates the playlist tag immediately via the Jellyfin API.
-- **Edit Metadata → Tags** (`Auto-Shuffle tags: shuffle | shuffle:balanced | shuffle:unwatched | shuffle:least-played | Off`) — inserts or clears the tag inside `#listTags` before you click **Save**.
+- **Playlist detail page** (`Auto-Shuffle: Off | Random | Balanced | Unwatched | Least Played | Sync New Episodes`) — updates playlist tags immediately via the Jellyfin API.
+- **Edit Metadata → Tags** (`Auto-Shuffle tags: shuffle | shuffle:balanced | shuffle:unwatched | shuffle:least-played | Off | sync-shows`) — inserts or clears tags inside `#listTags` before you click **Save**.
 
 Hard-refresh Jellyfin Web (`Ctrl+Shift+R` / `Cmd+Shift+R`) after updating the script.
 
@@ -60,6 +62,9 @@ If the pod restarts mid-reorder, leftover snapshots are automatically reconciled
 | `SCHEDULE_INTERVAL_SEC` | `86400` | Fallback reshuffle interval (`0` disables) |
 | `MIN_SHUFFLE_INTERVAL_SEC` | `60` | Minimum gap between automatic reshuffles per playlist |
 | `CHUNK_SIZE` | `50` | Max IDs per `DELETE`/`POST` API chunk |
+| `SYNC_SHOWS_TAG` | `sync-shows` | Tag / `[marker]` enabling automatic new-episode sync |
+| `SYNC_INTERVAL_SEC` | `300` | How often to scan series for newly added episodes (seconds) |
+| `SYNC_INCLUDE_SPECIALS` | `false` | Whether to include Season 0 specials during auto-sync |
 | `SNAPSHOT_DIR` | `/tmp/snapshots` | Crash-recovery snapshot directory |
 | `STATUS_PORT` | `8080` | HTTP health/status/trigger port |
 
@@ -70,8 +75,11 @@ If the pod restarts mid-reorder, leftover snapshots are automatically reconciled
 kubectl get --raw /api/v1/namespaces/media/services/http:playlist-shuffler-svc:80/proxy/healthz
 kubectl get --raw /api/v1/namespaces/media/services/http:playlist-shuffler-svc:80/proxy/status
 
-# Trigger immediate reshuffle of all idle opted-in playlists
+# Trigger immediate reshuffle of all idle opted-in playlists (syncs first if sync-shows enabled)
 kubectl exec -n media deploy/playlist-shuffler -- python3 -c "import urllib.request; print(urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:8080/shuffle', method='POST')).read().decode())"
+
+# Trigger immediate new-episode sync across all idle sync-shows playlists
+kubectl exec -n media deploy/playlist-shuffler -- python3 -c "import urllib.request; print(urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:8080/sync', method='POST')).read().decode())"
 
 # Trigger a single playlist by ID
 kubectl exec -n media deploy/playlist-shuffler -- python3 -c "import urllib.request; print(urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:8080/shuffle/<playlist-id>', method='POST')).read().decode())"

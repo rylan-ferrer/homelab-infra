@@ -10,6 +10,8 @@
   var DETAIL_BAR_CLASS = "jfps-detail-bar";
   var EDITOR_BAR_CLASS = "jfps-editor-bar";
   var SHUFFLE_TAG_RE = /^shuffle(?::(?:random|balanced|unwatched|least-played))?$/i;
+  var SYNC_TAG = "sync-shows";
+  var SYNC_TAG_RE = /^sync-shows$/i;
 
   var MODES = [
     {
@@ -57,6 +59,20 @@
 
   function isShuffleTag(tag) {
     return SHUFFLE_TAG_RE.test(String(tag || "").trim());
+  }
+
+  function isSyncTag(tag) {
+    return SYNC_TAG_RE.test(String(tag || "").trim());
+  }
+
+  function hasSyncTag(tags) {
+    var list = Array.isArray(tags) ? tags : [];
+    for (var i = 0; i < list.length; i += 1) {
+      if (isSyncTag(list[i])) {
+        return true;
+      }
+    }
+    return false;
   }
 
   function detectModeFromTags(tags) {
@@ -150,6 +166,12 @@
       "  opacity: 0.55;",
       "  cursor: wait;",
       "}",
+      ".jfps-divider {",
+      "  width: 1px;",
+      "  height: 18px;",
+      "  background: rgba(255, 255, 255, 0.18);",
+      "  margin: 0 4px;",
+      "}",
       ".jfps-status {",
       "  font-size: 0.82em;",
       "  color: rgba(255, 255, 255, 0.72);",
@@ -194,10 +216,20 @@
     return null;
   }
 
-  function setActivePill(bar, activeKey) {
+  function setActivePill(bar, activeKey, syncEnabled) {
     var buttons = bar.querySelectorAll(".jfps-pill");
     for (var i = 0; i < buttons.length; i += 1) {
       var btn = buttons[i];
+      if (btn.getAttribute("data-sync-toggle") === "true") {
+        if (syncEnabled) {
+          btn.classList.add("is-active");
+          btn.setAttribute("aria-pressed", "true");
+        } else {
+          btn.classList.remove("is-active");
+          btn.setAttribute("aria-pressed", "false");
+        }
+        continue;
+      }
       if (btn.getAttribute("data-mode") === activeKey) {
         btn.classList.add("is-active");
         btn.setAttribute("aria-pressed", "true");
@@ -257,8 +289,14 @@
     bar.appendChild(status);
 
     var activeModeKey = detectModeFromTags(initialTags);
+    var activeSync = hasSyncTag(initialTags);
     var activeMode = getModeByKey(activeModeKey);
-    status.textContent = activeMode.tag ? "Tag: " + activeMode.tag : "Manual order";
+    var statusParts = [];
+    statusParts.push(activeMode.tag ? "Tag: " + activeMode.tag : "Manual order");
+    if (activeSync) {
+      statusParts.push("sync-shows");
+    }
+    status.textContent = statusParts.join(" | ");
 
     MODES.forEach(function (mode) {
       var btn = document.createElement("button");
@@ -278,6 +316,7 @@
         status.classList.remove("is-error");
         status.textContent = "Saving...";
 
+        var savedSync = activeSync;
         Promise.resolve(ctx.api.getItem(ctx.userId, itemId))
           .then(function (fresh) {
             var existingTags = Array.isArray(fresh.Tags) ? fresh.Tags : [];
@@ -287,11 +326,14 @@
             if (mode.tag) {
               nextTags.push(mode.tag);
             }
+            savedSync = hasSyncTag(nextTags);
             fresh.Tags = nextTags;
             return saveUpdatedItem(ctx.api, itemId, fresh);
           })
           .then(function () {
-            setActivePill(bar, mode.key);
+            activeModeKey = mode.key;
+            activeSync = savedSync;
+            setActivePill(bar, activeModeKey, activeSync);
             status.textContent = mode.tag
               ? "Saved (tag: " + mode.tag + ") - shuffles within ~30s"
               : "Saved - auto-shuffle off";
@@ -307,7 +349,64 @@
       pillsWrap.appendChild(btn);
     });
 
-    setActivePill(bar, activeModeKey);
+    var divider = document.createElement("span");
+    divider.className = "jfps-divider";
+    divider.setAttribute("aria-hidden", "true");
+    pillsWrap.appendChild(divider);
+
+    var syncBtn = document.createElement("button");
+    syncBtn.type = "button";
+    syncBtn.className = "jfps-pill";
+    syncBtn.setAttribute("data-sync-toggle", "true");
+    syncBtn.title = "Tag: sync-shows - automatically add new episodes from shows in this playlist";
+    syncBtn.textContent = "Sync New Episodes";
+    syncBtn.addEventListener("click", function () {
+      var ctx = getApiClient();
+      if (!ctx) {
+        status.textContent = "Not logged in";
+        status.classList.add("is-error");
+        return;
+      }
+      setBarDisabled(bar, true);
+      status.classList.remove("is-error");
+      status.textContent = "Saving...";
+
+      var nextSyncState = false;
+      var currentShuffleKey = activeModeKey;
+      Promise.resolve(ctx.api.getItem(ctx.userId, itemId))
+        .then(function (fresh) {
+          var existingTags = Array.isArray(fresh.Tags) ? fresh.Tags : [];
+          var currentlyOn = hasSyncTag(existingTags);
+          var nextTags = existingTags.filter(function (t) {
+            return !isSyncTag(t);
+          });
+          nextSyncState = !currentlyOn;
+          if (nextSyncState) {
+            nextTags.push(SYNC_TAG);
+          }
+          currentShuffleKey = detectModeFromTags(nextTags);
+          fresh.Tags = nextTags;
+          return saveUpdatedItem(ctx.api, itemId, fresh);
+        })
+        .then(function () {
+          activeModeKey = currentShuffleKey;
+          activeSync = nextSyncState;
+          setActivePill(bar, activeModeKey, activeSync);
+          status.textContent = nextSyncState
+            ? "Saved (sync-shows on) - checks every 5m"
+            : "Saved (sync-shows off)";
+        })
+        .catch(function (err) {
+          status.classList.add("is-error");
+          status.textContent = "Save failed" + (err && err.status ? " (" + err.status + ")" : "");
+        })
+        .then(function () {
+          setBarDisabled(bar, false);
+        });
+    });
+    pillsWrap.appendChild(syncBtn);
+
+    setActivePill(bar, activeModeKey, activeSync);
     return bar;
   }
 
@@ -442,7 +541,8 @@
   }
 
   function applyEditorTagMode(listTagsEl, bar, mode) {
-    var currentMode = detectModeFromTags(readEditorTags(listTagsEl));
+    var currentTags = readEditorTags(listTagsEl);
+    var currentMode = detectModeFromTags(currentTags);
     var items = listTagsEl.querySelectorAll(".listItem");
     for (var i = 0; i < items.length; i += 1) {
       var valEl = items[i].querySelector(".textValue");
@@ -457,8 +557,26 @@
     }
     reindexEditorRemoveButtons(listTagsEl);
 
-    var nextMode = detectModeFromTags(readEditorTags(listTagsEl));
-    setActivePill(bar, nextMode);
+    var updatedTags = readEditorTags(listTagsEl);
+    setActivePill(bar, detectModeFromTags(updatedTags), hasSyncTag(updatedTags));
+  }
+
+  function toggleEditorSyncTag(listTagsEl, bar) {
+    var currentlyOn = hasSyncTag(readEditorTags(listTagsEl));
+    var items = listTagsEl.querySelectorAll(".listItem");
+    for (var i = 0; i < items.length; i += 1) {
+      var valEl = items[i].querySelector(".textValue");
+      if (valEl && isSyncTag(valEl.textContent)) {
+        items[i].parentNode.removeChild(items[i]);
+      }
+    }
+    if (!currentlyOn) {
+      listTagsEl.appendChild(createNativeTagListItem(SYNC_TAG));
+    }
+    reindexEditorRemoveButtons(listTagsEl);
+
+    var updatedTags = readEditorTags(listTagsEl);
+    setActivePill(bar, detectModeFromTags(updatedTags), hasSyncTag(updatedTags));
   }
 
   function buildEditorBar(listTagsEl) {
@@ -489,7 +607,24 @@
       pillsWrap.appendChild(btn);
     });
 
-    setActivePill(bar, detectModeFromTags(readEditorTags(listTagsEl)));
+    var divider = document.createElement("span");
+    divider.className = "jfps-divider";
+    divider.setAttribute("aria-hidden", "true");
+    pillsWrap.appendChild(divider);
+
+    var syncBtn = document.createElement("button");
+    syncBtn.type = "button";
+    syncBtn.className = "jfps-pill";
+    syncBtn.setAttribute("data-sync-toggle", "true");
+    syncBtn.title = "Tag: sync-shows - automatically add new episodes from shows in this playlist";
+    syncBtn.textContent = SYNC_TAG;
+    syncBtn.addEventListener("click", function () {
+      toggleEditorSyncTag(listTagsEl, bar);
+    });
+    pillsWrap.appendChild(syncBtn);
+
+    var initTags = readEditorTags(listTagsEl);
+    setActivePill(bar, detectModeFromTags(initTags), hasSyncTag(initTags));
     return bar;
   }
 
@@ -503,7 +638,8 @@
       }
       var prev = listTagsEl.previousElementSibling;
       if (prev && prev.classList.contains(EDITOR_BAR_CLASS)) {
-        setActivePill(prev, detectModeFromTags(readEditorTags(listTagsEl)));
+        var curTags = readEditorTags(listTagsEl);
+        setActivePill(prev, detectModeFromTags(curTags), hasSyncTag(curTags));
         continue;
       }
       var bar = buildEditorBar(listTagsEl);
@@ -512,7 +648,8 @@
       if (!editorTagObservers.has(listTagsEl) && typeof MutationObserver === "function") {
         (function (targetList, targetBar) {
           var obs = new MutationObserver(function () {
-            setActivePill(targetBar, detectModeFromTags(readEditorTags(targetList)));
+            var nextTags = readEditorTags(targetList);
+            setActivePill(targetBar, detectModeFromTags(nextTags), hasSyncTag(nextTags));
           });
           obs.observe(targetList, { childList: true, subtree: true, characterData: true });
           editorTagObservers.set(targetList, obs);

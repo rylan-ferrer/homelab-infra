@@ -40,6 +40,9 @@ data:
     JELLYFIN_URL = os.environ.get("JELLYFIN_URL", "http://jellyfin-svc.media.svc.cluster.local").rstrip("/")
     JELLYFIN_API_KEY = os.environ.get("JELLYFIN_API_KEY", "").strip()
     SHUFFLE_TAG_PREFIX = os.environ.get("SHUFFLE_TAG_PREFIX", "shuffle").strip().lower() or "shuffle"
+    SYNC_SHOWS_TAG = os.environ.get("SYNC_SHOWS_TAG", "sync-shows").strip().lower() or "sync-shows"
+    SYNC_INTERVAL_SEC = max(30, int(os.environ.get("SYNC_INTERVAL_SEC", "300")))
+    SYNC_INCLUDE_SPECIALS = os.environ.get("SYNC_INCLUDE_SPECIALS", "false").strip().lower() in ("1", "true", "yes")
     PLAYLIST_ALLOWLIST_RAW = os.environ.get("PLAYLIST_ALLOWLIST", "")
     DEFAULT_MODE = os.environ.get("DEFAULT_MODE", "random").strip().lower()
     if DEFAULT_MODE not in VALID_MODES:
@@ -78,6 +81,9 @@ data:
         "jellyfin_url": JELLYFIN_URL,
         "jellyfin_api_ok": False,
         "shuffle_tag_prefix": SHUFFLE_TAG_PREFIX,
+        "sync_shows_tag": SYNC_SHOWS_TAG,
+        "sync_interval_sec": SYNC_INTERVAL_SEC,
+        "sync_include_specials": SYNC_INCLUDE_SPECIALS,
         "default_mode": DEFAULT_MODE,
         "active_sessions": 0,
         "tracked_playlists": [],
@@ -197,6 +203,62 @@ data:
         return None
 
 
+    def detect_sync_shows(playlist: dict, sync_tag: str | None = None) -> bool:
+        tag_name = (sync_tag if sync_tag is not None else SYNC_SHOWS_TAG).strip().lower()
+        if not tag_name:
+            return False
+        for raw_tag in playlist.get("Tags") or []:
+            if str(raw_tag).strip().lower() == tag_name:
+                return True
+        overview = str(playlist.get("Overview") or "")
+        if overview:
+            pattern = re.compile(r"\[" + re.escape(tag_name) + r"\]", re.IGNORECASE)
+            if pattern.search(overview):
+                return True
+        return False
+
+
+    def find_missing_series_episodes(
+        owner_user_id: str,
+        items: list[dict],
+        include_specials: bool | None = None,
+    ) -> tuple[list[str], int]:
+        series_ids = sorted({str(i["series_id"]) for i in items if i.get("series_id")})
+        if not series_ids:
+            return [], 0
+
+        existing_ids = {_norm_id(i["id"]) for i in items if i.get("id")}
+        inc_specials = SYNC_INCLUDE_SPECIALS if include_specials is None else include_specials
+        missing_ids: list[str] = []
+
+        for sid in series_ids:
+            res = jf_request(
+                f"/Users/{owner_user_id}/Items",
+                query={
+                    "ParentId": sid,
+                    "IncludeItemTypes": "Episode",
+                    "Recursive": "true",
+                    "IsMissing": "false",
+                    "Fields": "ParentIndexNumber",
+                },
+            )
+            for ep in (res or {}).get("Items") or []:
+                ep_id = ep.get("Id")
+                if not ep_id:
+                    continue
+                norm = _norm_id(str(ep_id))
+                if norm in existing_ids:
+                    continue
+                if not inc_specials and ep.get("ParentIndexNumber") == 0:
+                    continue
+                if ep.get("LocationType") == "Virtual":
+                    continue
+                missing_ids.append(str(ep_id))
+                existing_ids.add(norm)
+
+        return missing_ids, len(series_ids)
+
+
     def _extract_item(raw: dict) -> dict:
         ud = raw.get("UserData") or {}
         return {
@@ -250,7 +312,8 @@ data:
                 if not pid:
                     continue
                 mode = detect_shuffle_mode(p)
-                if mode is None:
+                sync_shows = detect_sync_shows(p)
+                if mode is None and not sync_shows:
                     continue
                 can_delete = bool(p.get("CanDelete", False))
                 rank = (0 if can_delete else 1, 0 if is_admin else 1)
@@ -261,6 +324,7 @@ data:
                         "name": str(p.get("Name") or pid),
                         "owner_user_id": str(uid),
                         "mode": mode,
+                        "sync_shows": sync_shows,
                         "rank": rank,
                     }
 
@@ -273,6 +337,7 @@ data:
                     "name": entry["name"],
                     "owner_user_id": entry["owner_user_id"],
                     "mode": entry["mode"],
+                    "sync_shows": entry["sync_shows"],
                     "items": items,
                 }
             )
@@ -547,15 +612,24 @@ data:
         tracked = []
         for pid, st in sorted(playlist_states.items(), key=lambda kv: kv[1].get("name", "").lower()):
             last_shuf = st.get("last_shuffled_ts")
+            last_sync = st.get("last_sync_ts")
             tracked.append(
                 {
                     "id": pid,
                     "name": st.get("name"),
                     "owner_user_id": st.get("owner_user_id"),
                     "mode": st.get("mode"),
+                    "sync_shows": bool(st.get("sync_shows", False)),
                     "item_count": len(st.get("item_ids") or []),
                     "in_use": bool(st.get("in_use", False)),
                     "dirty": bool(st.get("dirty", False)),
+                    "last_sync_at": (
+                        datetime.fromtimestamp(last_sync, tz=timezone.utc).isoformat()
+                        if last_sync is not None
+                        else None
+                    ),
+                    "last_synced_added_count": int(st.get("last_synced_added_count") or 0),
+                    "total_synced_added_count": int(st.get("total_synced_added_count") or 0),
                     "last_shuffled_at": (
                         datetime.fromtimestamp(last_shuf, tz=timezone.utc).isoformat()
                         if last_shuf is not None
@@ -603,13 +677,18 @@ data:
         return True
 
 
-    def run_discovery_and_reconcile(force_shuffle_ids: set[str] | None = None, force_all: bool = False, respect_in_use: bool = True) -> dict:
-        """Discover opted-in playlists, reconcile state, and trigger any due shuffles.
+    def run_discovery_and_reconcile(
+        force_shuffle_ids: set[str] | None = None,
+        force_all: bool = False,
+        force_sync: bool = False,
+        respect_in_use: bool = True,
+    ) -> dict:
+        """Discover opted-in playlists, sync new series episodes, and trigger any due shuffles.
 
         Must be called while holding work_lock.
         """
         now = time.time()
-        summary = {"shuffled": [], "skipped": [], "errors": []}
+        summary = {"synced": [], "shuffled": [], "skipped": [], "errors": []}
 
         recover_pending_snapshots()
         discovered = discover_opted_in_playlists()
@@ -628,12 +707,16 @@ data:
                     "name": entry["name"],
                     "owner_user_id": entry["owner_user_id"],
                     "mode": entry["mode"],
+                    "sync_shows": bool(entry.get("sync_shows", False)),
                     "items": items,
                     "item_ids": item_ids,
                     "item_signature": item_sig,
                     "in_use": False,
                     "dirty": False,
                     "last_active_ts": 0.0,
+                    "last_sync_ts": None,
+                    "last_synced_added_count": 0,
+                    "total_synced_added_count": 0,
                     "last_shuffled_ts": None,
                     "last_shuffle_reason": None,
                     "shuffle_count": 0,
@@ -646,6 +729,7 @@ data:
                 st["name"] = entry["name"]
                 st["owner_user_id"] = entry["owner_user_id"]
                 st["mode"] = entry["mode"]
+                st["sync_shows"] = bool(entry.get("sync_shows", False))
                 items_changed = item_sig != st.get("item_signature")
                 st["items"] = items
                 st["item_ids"] = item_ids
@@ -654,16 +738,67 @@ data:
 
             manual_target = force_all or (force_shuffle_ids is not None and pid in force_shuffle_ids)
 
-            if len(item_ids) < 2:
-                if manual_target:
-                    summary["skipped"].append({"id": pid, "name": st["name"], "reason": "fewer than 2 items"})
-                continue
-
             if respect_in_use and st.get("in_use"):
                 if items_changed:
                     st["dirty"] = True
                 if manual_target:
                     summary["skipped"].append({"id": pid, "name": st["name"], "reason": "playlist currently playing"})
+                continue
+
+            # Optional automatic new-episode sync for TV series already in the playlist
+            if st.get("sync_shows"):
+                last_sync = st.get("last_sync_ts")
+                sync_due = (
+                    force_sync
+                    or manual_target
+                    or is_new
+                    or last_sync is None
+                    or (now - float(last_sync)) >= SYNC_INTERVAL_SEC
+                )
+                if sync_due:
+                    try:
+                        missing_ids, series_count = find_missing_series_episodes(st["owner_user_id"], items)
+                        st["last_sync_ts"] = now
+                        if missing_ids:
+                            _add_playlist_items(pid, st["owner_user_id"], missing_ids)
+                            log(
+                                f'Auto-sync "{st["name"]}" ({pid}): added {len(missing_ids)} '
+                                f"new episode(s) across {series_count} series"
+                            )
+                            items = fetch_playlist_items(pid, st["owner_user_id"])
+                            item_ids = [i["id"] for i in items]
+                            item_sig = sorted(item_ids)
+                            st["items"] = items
+                            st["item_ids"] = item_ids
+                            st["item_signature"] = item_sig
+                            st["last_synced_added_count"] = len(missing_ids)
+                            st["total_synced_added_count"] = int(st.get("total_synced_added_count") or 0) + len(missing_ids)
+                            items_changed = True
+                            summary["synced"].append(
+                                {
+                                    "id": pid,
+                                    "name": st["name"],
+                                    "added": len(missing_ids),
+                                    "series_count": series_count,
+                                }
+                            )
+                        else:
+                            st["last_synced_added_count"] = 0
+                    except Exception as exc:
+                        msg = f"sync error: {exc}"
+                        st["last_error"] = msg
+                        log(f'Error syncing "{st["name"]}" ({pid}): {exc}')
+                        summary["errors"].append({"id": pid, "name": st["name"], "error": msg})
+
+            # Sync-only playlist (no shuffle tag) — never reorder
+            if st.get("mode") is None:
+                if manual_target:
+                    summary["skipped"].append({"id": pid, "name": st["name"], "reason": "no shuffle tag (sync-only)"})
+                continue
+
+            if len(item_ids) < 2:
+                if manual_target:
+                    summary["skipped"].append({"id": pid, "name": st["name"], "reason": "fewer than 2 items"})
                 continue
 
             reason = None
@@ -745,6 +880,9 @@ data:
                 st["last_active_ts"] = now
             else:
                 st["in_use"] = False
+                if st.get("mode") is None:
+                    st["dirty"] = False
+                    continue
                 last_shuf = st.get("last_shuffled_ts") or 0.0
                 if (
                     st.get("dirty")
@@ -797,10 +935,21 @@ data:
             except Exception:
                 pass
 
+            if path == "/sync":
+                with work_lock:
+                    try:
+                        summary = run_discovery_and_reconcile(force_sync=True, respect_in_use=not force)
+                    except Exception as exc:
+                        _publish_status(jellyfin_api_ok=False, last_error=str(exc))
+                        self._send_json(500, {"ok": False, "error": str(exc)})
+                        return
+                self._send_json(200, {"ok": len(summary["errors"]) == 0, **summary})
+                return
+
             if path == "/shuffle":
                 with work_lock:
                     try:
-                        summary = run_discovery_and_reconcile(force_all=True, respect_in_use=not force)
+                        summary = run_discovery_and_reconcile(force_all=True, force_sync=True, respect_in_use=not force)
                     except Exception as exc:
                         _publish_status(jellyfin_api_ok=False, last_error=str(exc))
                         self._send_json(500, {"ok": False, "error": str(exc)})
@@ -855,7 +1004,7 @@ data:
         srv = ThreadingHTTPServer(("0.0.0.0", STATUS_PORT), StatusHandler)
         t = threading.Thread(target=srv.serve_forever, daemon=True)
         t.start()
-        log(f"Status HTTP server listening on :{STATUS_PORT} (/healthz, /status, POST /shuffle, POST /shuffle/<id>)")
+        log(f"Status HTTP server listening on :{STATUS_PORT} (/healthz, /status, POST /sync, POST /shuffle, POST /shuffle/<id>)")
         return srv
 
 
@@ -877,7 +1026,8 @@ data:
 
         log(
             f"Starting jellyfin playlist-shuffler: url={JELLYFIN_URL}, prefix={SHUFFLE_TAG_PREFIX}, "
-            f"default_mode={DEFAULT_MODE}, session_poll={SESSION_POLL_SEC}s, "
+            f"default_mode={DEFAULT_MODE}, sync_tag={SYNC_SHOWS_TAG}, sync_interval={SYNC_INTERVAL_SEC}s, "
+            f"include_specials={SYNC_INCLUDE_SPECIALS}, session_poll={SESSION_POLL_SEC}s, "
             f"discovery={DISCOVERY_INTERVAL_SEC}s, cooldown={POST_PLAYBACK_COOLDOWN_SEC}s, "
             f"schedule={SCHEDULE_INTERVAL_SEC}s, chunk_size={CHUNK_SIZE}"
         )
