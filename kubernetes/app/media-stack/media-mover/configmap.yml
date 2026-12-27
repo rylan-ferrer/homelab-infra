@@ -124,6 +124,7 @@ data:
         ".wsh", ".dmg", ".apk",
     }
     _blocked_logged = set()
+    _last_prom_error = None
 
     stop_event = threading.Event()
     wake_event = threading.Event()
@@ -498,6 +499,7 @@ data:
         the trailing 2m Prometheus I/O window) while still pre-empting on any
         active session or Jellyfin API error.
         """
+        global _last_prom_error
         prom_ok = False
         rx_bps = None
         tx_bps = None
@@ -511,25 +513,30 @@ data:
         # 2. Prometheus Jellyfin pod network RX+TX (catches streams, scans, NFS reads)
         try:
             rx_bps = prom_scalar(
-                'sum(rate(container_network_receive_bytes_total{namespace="default",pod=~"jellyfin-app-.*",interface!="lo"}[2m])) or vector(0)'
+                'sum(rate(container_network_receive_bytes_total{namespace="media",pod=~"jellyfin-app-.*",interface!="lo"}[2m])) or vector(0)'
             )
             tx_bps = prom_scalar(
-                'sum(rate(container_network_transmit_bytes_total{namespace="default",pod=~"jellyfin-app-.*",interface!="lo"}[2m])) or vector(0)'
+                'sum(rate(container_network_transmit_bytes_total{namespace="media",pod=~"jellyfin-app-.*",interface!="lo"}[2m])) or vector(0)'
             )
             prom_ok = True
+            if _last_prom_error is not None:
+                log("Prometheus recovered; Jellyfin I/O monitoring active again.")
+                _last_prom_error = None
             total_bps = rx_bps + tx_bps
             if not manual_mode and total_bps > JELLYFIN_IO_THRESHOLD_BPS:
                 reasons.append(
                     f"Jellyfin I/O {total_bps / 1024:.1f} KiB/s > {JELLYFIN_IO_THRESHOLD_BPS / 1024:.1f} KiB/s"
                 )
         except Exception as exc:
-            if not manual_mode:
-                reasons.append(f"Prometheus error: {exc}")
+            err_str = str(exc)
+            if err_str != _last_prom_error:
+                log(f"Warning: Prometheus unavailable ({err_str}); falling back to Jellyfin /Sessions API only")
+                _last_prom_error = err_str
 
         if manual_mode:
             is_idle = api_ok and active_sessions == 0
         else:
-            is_idle = api_ok and prom_ok and len(reasons) == 0
+            is_idle = api_ok and len(reasons) == 0
         reason = "; ".join(reasons) if reasons else "idle"
         update_status(
             jellyfin_idle=is_idle,

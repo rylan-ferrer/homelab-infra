@@ -8,10 +8,10 @@ Runs in the `media` namespace with persistent local-path SQLite storage on `k3s-
 
 - **Apps:** Radarr (`http://radarr-svc.media.svc.cluster.local`, external `http://radarr.internal`, `version: 6`) and Sonarr (`http://sonarr-svc.media.svc.cluster.local`, external `http://sonarr.internal`, `version: 4`)
 - **Download Client:** qBittorrent (`http://qbittorrent-svc.media.svc.cluster.local`, external `http://qbittorrent.internal`, credentials from `QBT_USER` / `QBT_PASSWORD` — empty when cluster subnet auth bypass is enabled)
-- **Seeker:** Enabled every `15m` (`0 */15 * * * ?`), round-robin across Radarr and Sonarr, `proactiveSearchEnabled: true`, `monitoredOnly: true`, `useCutoff: true`, `activeDownloadLimit: 3`, `minCycleTimeDays: 7`, `postReleaseGraceHours: 6` (also handles automatic replacement searches after Queue Cleaner removes a bad download)
+- **Seeker:** Enabled every `15m` (`0 */15 * * * ?`), round-robin across Radarr and Sonarr, `proactiveSearchEnabled: true`, `monitoredOnly: true`, `useCutoff: false`, `activeDownloadLimit: 3`, `minCycleTimeDays: 7`, `postReleaseGraceHours: 6` (also handles automatic replacement searches after Queue Cleaner removes a bad download)
 - **Queue Cleaner:** Enabled every `5m` (`0 0/5 * * * ?`) with:
-  - Stall rule **`Public Stalled (30m)`**: `maxStrikes: 6`, `privacyType: Public`, `resetStrikesOnProgress: true`
-  - **Stuck metadata (`metaDL`):** `downloadingMetadataMaxStrikes: 6` (30 minutes)
+  - Stall rule **`Public Stalled (15m)`**: `maxStrikes: 3`, `privacyType: Public`, `resetStrikesOnProgress: true`
+  - **Stuck metadata (`metaDL`):** `downloadingMetadataMaxStrikes: 3` (15 minutes)
   - **Failed imports & errored downloads:** `maxStrikes: 3` (15 minutes, `patternMode: Exclude`)
 
 ## Web UI

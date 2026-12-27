@@ -96,7 +96,8 @@ spec:
             - -u
             - -c
             - |
-              import json, os, sys, time, urllib.error, urllib.request
+              import json, os, sys, time, urllib.error, urllib.parse, urllib.request
+              from http.cookiejar import CookieJar
 
               TARGETS = [
                   (
@@ -490,6 +491,48 @@ spec:
               qbt_user = os.environ.get("QBT_USER", "").strip()
               qbt_password = os.environ.get("QBT_PASSWORD", "").strip()
 
+              # Ensure stalled/slow torrents do not occupy all max_active_downloads slots
+              qbt_opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(CookieJar()))
+              if qbt_user or qbt_password:
+                  login_data = urllib.parse.urlencode({"username": qbt_user, "password": qbt_password}).encode("utf-8")
+                  login_req = urllib.request.Request(f"{qbt_url}/api/v2/auth/login", data=login_data, method="POST")
+                  with qbt_opener.open(login_req, timeout=15) as resp:
+                      login_body = resp.read().decode("utf-8").strip()
+                  if login_body != "Ok.":
+                      raise RuntimeError(f"qBittorrent login failed: {login_body!r}")
+
+              qbt_desired_prefs = {
+                  "dont_count_slow_torrents": True,
+                  "slow_torrent_dl_rate_threshold": 10,
+                  "slow_torrent_ul_rate_threshold": 10,
+                  "slow_torrent_inactive_timer": 60,
+              }
+              with qbt_opener.open(f"{qbt_url}/api/v2/app/preferences", timeout=15) as resp:
+                  qbt_prefs = json.loads(resp.read().decode("utf-8"))
+              qbt_diff = {k: v for k, v in qbt_desired_prefs.items() if qbt_prefs.get(k) != v}
+              if not qbt_diff:
+                  print("qBittorrent: slow-torrent queueing preferences already up to date (unchanged)")
+              else:
+                  set_data = urllib.parse.urlencode({"json": json.dumps(qbt_desired_prefs)}).encode("utf-8")
+                  set_req = urllib.request.Request(
+                      f"{qbt_url}/api/v2/app/setPreferences",
+                      data=set_data,
+                      headers={"Content-Type": "application/x-www-form-urlencoded"},
+                      method="POST",
+                  )
+                  with qbt_opener.open(set_req, timeout=15) as resp:
+                      resp.read()
+                  with qbt_opener.open(f"{qbt_url}/api/v2/app/preferences", timeout=15) as resp:
+                      qbt_prefs_ver = json.loads(resp.read().decode("utf-8"))
+                  mismatches = {
+                      k: (qbt_prefs_ver.get(k), v)
+                      for k, v in qbt_desired_prefs.items()
+                      if qbt_prefs_ver.get(k) != v
+                  }
+                  if mismatches:
+                      raise RuntimeError(f"qBittorrent: preferences verification failed: {mismatches}")
+                  print(f"qBittorrent: updated slow-torrent queueing preferences {qbt_desired_prefs} and verified")
+
               qbt_ext_url = "http://qbittorrent.internal"
               qbt_payload = {
                   "enabled": True,
@@ -582,7 +625,7 @@ spec:
                   },
                   "ignoredDownloads": qc_cur.get("ignoredDownloads") or [],
                   "processNoContentId": False,
-                  "downloadingMetadataMaxStrikes": 6,
+                  "downloadingMetadataMaxStrikes": 3,
                   "errored": {
                       "maxStrikes": 3,
                       "ignorePrivate": False,
@@ -634,12 +677,12 @@ spec:
                       raise RuntimeError(
                           f"Cleanuparr: Queue Cleaner verification mismatch: cur={qc_comparable(qc_ver)} desired={qc_comparable(qc_desired)}"
                       )
-                  print("Cleanuparr: enabled Queue Cleaner (5m schedule, metadata=6 strikes, failedImport=3, errored=3) and verified")
+                  print("Cleanuparr: enabled Queue Cleaner (5m schedule, metadata=3 strikes, failedImport=3, errored=3) and verified")
 
               stall_desired = {
-                  "name": "Public Stalled (30m)",
+                  "name": "Public Stalled (15m)",
                   "enabled": True,
-                  "maxStrikes": 6,
+                  "maxStrikes": 3,
                   "privacyType": "Public",
                   "contentType": "All",
                   "minCompletionPercentage": 0,
@@ -667,7 +710,10 @@ spec:
                   }
 
               stall_rules = api_call(f"{cleanuparr_url}/api/queue-rules/stall", cleanuparr_key) or []
-              existing_stall = next((r for r in stall_rules if r.get("name") == stall_desired["name"]), None)
+              existing_stall = next(
+                  (r for r in stall_rules if r.get("name") in (stall_desired["name"], "Public Stalled (30m)")),
+                  None,
+              )
               if existing_stall is None:
                   api_call(
                       f"{cleanuparr_url}/api/queue-rules/stall",
@@ -690,9 +736,9 @@ spec:
 
               stall_ver = api_call(f"{cleanuparr_url}/api/queue-rules/stall", cleanuparr_key) or []
               ver_rule = next((r for r in stall_ver if r.get("name") == stall_desired["name"]), None)
-              if ver_rule is None or ver_rule.get("enabled") is not True or ver_rule.get("maxStrikes") != 6:
+              if ver_rule is None or ver_rule.get("enabled") is not True or ver_rule.get("maxStrikes") != 3:
                   raise RuntimeError(f"Cleanuparr: stall rule verification failed: {ver_rule}")
-              print(f"Cleanuparr: verified stall rule '{stall_desired['name']}' (enabled=true, maxStrikes=6)")
+              print(f"Cleanuparr: verified stall rule '{stall_desired['name']}' (enabled=true, maxStrikes=3)")
 
               for inst_name, inst_id in cleanuparr_instance_ids.items():
                   preview = api_call(f"{cleanuparr_url}/api/seeker/preview/{inst_id}", cleanuparr_key)
