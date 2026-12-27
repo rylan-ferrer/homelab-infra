@@ -17,6 +17,15 @@ In Jellyfin Web (**⋮ → Edit Metadata**), add any of the following (case-inse
 | **Overview marker** | `[shuffle]`, `[shuffle:balanced]`, `[shuffle:unwatched]`, `[shuffle:least-played]` | Same modes via playlist description |
 | **Env allowlist** | `PLAYLIST_ALLOWLIST="Name 1,<playlist-id>"` | Uses `DEFAULT_MODE` |
 
+## Jellyfin Web One-Click Buttons
+
+[jellyfin-web-buttons.js](./jellyfin-web-buttons.js) is loaded into Jellyfin Web via `n00bcodr`'s **JavaScript Injector** plugin (`Dashboard → Plugins → JavaScript Injector`, script name `"Playlist Auto-Shuffle Buttons"`). It adds one-click toggle pills in two places:
+
+- **Playlist detail page** (`Auto-Shuffle: Off | Random | Balanced | Unwatched | Least Played`) — updates the playlist tag immediately via the Jellyfin API.
+- **Edit Metadata → Tags** (`Auto-Shuffle tags: shuffle | shuffle:balanced | shuffle:unwatched | shuffle:least-played | Off`) — inserts or clears the tag inside `#listTags` before you click **Save**.
+
+Hard-refresh Jellyfin Web (`Ctrl+Shift+R` / `Cmd+Shift+R`) after updating the script.
+
 ## When Playlists Reshuffle
 
 1. **Initial opt-in / discovery** — Pre-shuffled immediately so it is ready before you open Moonfin.
