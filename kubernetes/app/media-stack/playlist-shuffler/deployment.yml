@@ -1,0 +1,120 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: playlist-shuffler
+  namespace: media
+  labels:
+    app: playlist-shuffler
+    app.kubernetes.io/part-of: media-stack
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: playlist-shuffler
+  template:
+    metadata:
+      labels:
+        app: playlist-shuffler
+        app.kubernetes.io/part-of: media-stack
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: shuffler
+          image: python:3.12.9-alpine3.21
+          imagePullPolicy: IfNotPresent
+          command:
+            - python3
+            - -B
+            - -u
+            - /app/shuffler.py
+          env:
+            - name: TZ
+              value: America/Los_Angeles
+            - name: JELLYFIN_URL
+              value: http://jellyfin-svc.media.svc.cluster.local
+            - name: JELLYFIN_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: media-mover-secrets
+                  key: JELLYFIN_API_KEY
+            - name: SHUFFLE_TAG_PREFIX
+              value: shuffle
+            - name: DEFAULT_MODE
+              value: random
+            - name: PLAYLIST_ALLOWLIST
+              value: ""
+            - name: SESSION_POLL_SEC
+              value: "5"
+            - name: DISCOVERY_INTERVAL_SEC
+              value: "30"
+            - name: POST_PLAYBACK_COOLDOWN_SEC
+              value: "20"
+            - name: SCHEDULE_INTERVAL_SEC
+              value: "86400"
+            - name: MIN_SHUFFLE_INTERVAL_SEC
+              value: "60"
+            - name: CHUNK_SIZE
+              value: "50"
+            - name: SNAPSHOT_DIR
+              value: /tmp/snapshots
+            - name: STATUS_PORT
+              value: "8080"
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          resources:
+            requests:
+              cpu: 15m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            timeoutSeconds: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: script
+              mountPath: /app
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: script
+          configMap:
+            name: playlist-shuffler-script
+            defaultMode: 0444
+        - name: tmp
+          emptyDir:
+            sizeLimit: 32Mi

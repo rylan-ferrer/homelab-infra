@@ -1,0 +1,915 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: playlist-shuffler-script
+  namespace: media
+  labels:
+    app: playlist-shuffler
+    app.kubernetes.io/part-of: media-stack
+data:
+  shuffler.py: |
+    #!/usr/bin/env python3
+    """
+    Playlist-specific server-side shuffler for Jellyfin (Moonfin TV compatible).
+
+    Monitors opted-in Jellyfin playlists (by Tag, Overview marker, or optional
+    allowlist), polls /Sessions for active playback, and keeps opted-in playlists
+    freshly shuffled using a crash-safe Snapshot -> DELETE -> POST -> Verify
+    cycle that works with Jellyfin 13.0 API-key permissions.
+
+    Never touches playlists that are not opted in.
+    """
+    from datetime import datetime, timezone
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    import json
+    import os
+    from pathlib import Path
+    import random
+    import re
+    import signal
+    import sys
+    import threading
+    import time
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+
+    # ---- Configuration ----
+    VALID_MODES = {"random", "balanced", "unwatched", "least-played"}
+
+    JELLYFIN_URL = os.environ.get("JELLYFIN_URL", "http://jellyfin-svc.media.svc.cluster.local").rstrip("/")
+    JELLYFIN_API_KEY = os.environ.get("JELLYFIN_API_KEY", "").strip()
+    SHUFFLE_TAG_PREFIX = os.environ.get("SHUFFLE_TAG_PREFIX", "shuffle").strip().lower() or "shuffle"
+    PLAYLIST_ALLOWLIST_RAW = os.environ.get("PLAYLIST_ALLOWLIST", "")
+    DEFAULT_MODE = os.environ.get("DEFAULT_MODE", "random").strip().lower()
+    if DEFAULT_MODE not in VALID_MODES:
+        DEFAULT_MODE = "random"
+
+    SESSION_POLL_SEC = max(1, int(os.environ.get("SESSION_POLL_SEC", "5")))
+    DISCOVERY_INTERVAL_SEC = max(5, int(os.environ.get("DISCOVERY_INTERVAL_SEC", "30")))
+    POST_PLAYBACK_COOLDOWN_SEC = max(0, int(os.environ.get("POST_PLAYBACK_COOLDOWN_SEC", "20")))
+    SCHEDULE_INTERVAL_SEC = max(0, int(os.environ.get("SCHEDULE_INTERVAL_SEC", "86400")))
+    MIN_SHUFFLE_INTERVAL_SEC = max(0, int(os.environ.get("MIN_SHUFFLE_INTERVAL_SEC", "60")))
+    CHUNK_SIZE = max(1, int(os.environ.get("CHUNK_SIZE", "50")))
+    SNAPSHOT_DIR = os.environ.get("SNAPSHOT_DIR", "/tmp/snapshots")
+    STATUS_PORT = int(os.environ.get("STATUS_PORT", "8080"))
+    HTTP_TIMEOUT_SEC = max(5, int(os.environ.get("HTTP_TIMEOUT_SEC", "15")))
+
+    PLAYLIST_ALLOWLIST = {
+        entry.strip().lower()
+        for entry in PLAYLIST_ALLOWLIST_RAW.split(",")
+        if entry.strip()
+    }
+    PLAYLIST_ALLOWLIST_NO_HYPHEN = {entry.replace("-", "") for entry in PLAYLIST_ALLOWLIST}
+
+    stop_event = threading.Event()
+    work_lock = threading.Lock()
+    status_lock = threading.Lock()
+
+    rng = random.SystemRandom()
+
+    # Per-playlist runtime state keyed by playlist ID
+    playlist_states = {}
+    # Reverse index: media item ID -> set of opted-in playlist IDs
+    item_to_playlists = {}
+
+    service_status = {
+        "ok": True,
+        "jellyfin_url": JELLYFIN_URL,
+        "jellyfin_api_ok": False,
+        "shuffle_tag_prefix": SHUFFLE_TAG_PREFIX,
+        "default_mode": DEFAULT_MODE,
+        "active_sessions": 0,
+        "tracked_playlists": [],
+        "last_discovery_at": None,
+        "last_session_poll_at": None,
+        "last_error": None,
+        "updated_at": None,
+    }
+
+
+    def utc_now_iso() -> str:
+        return datetime.now(timezone.utc).isoformat()
+
+
+    def log(msg: str):
+        ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        print(f"[{ts}] {msg}", flush=True)
+
+
+    def _norm_id(value: str) -> str:
+        return (value or "").strip().lower().replace("-", "")
+
+
+    def _chunks(seq: list, size: int):
+        for idx in range(0, len(seq), size):
+            yield seq[idx : idx + size]
+
+
+    class JellyfinHTTPError(RuntimeError):
+        def __init__(self, status_code: int, message: str):
+            super().__init__(message)
+            self.status_code = status_code
+
+
+    def jf_request(path: str, method: str = "GET", query: dict | None = None, payload=None):
+        url = f"{JELLYFIN_URL}{path}"
+        if query:
+            filtered = {k: v for k, v in query.items() if v is not None}
+            if filtered:
+                url = f"{url}?{urllib.parse.urlencode(filtered)}"
+
+        headers = {
+            "Authorization": f'MediaBrowser Token="{JELLYFIN_API_KEY}"',
+            "Accept": "application/json",
+        }
+        body = None
+        if payload is not None:
+            body = json.dumps(payload).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+
+        req = urllib.request.Request(url, data=body, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT_SEC) as resp:
+                raw = resp.read()
+                if resp.status == 204 or not raw:
+                    return None
+                return json.loads(raw.decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            err_body = ""
+            try:
+                err_body = exc.read().decode("utf-8", errors="replace").strip()[:300]
+            except Exception:
+                pass
+            detail = f"HTTP {exc.code} {exc.reason}"
+            if err_body:
+                detail = f"{detail}: {err_body}"
+            raise JellyfinHTTPError(exc.code, f"{method} {path} -> {detail}") from exc
+
+
+    def detect_shuffle_mode(
+        playlist: dict,
+        tag_prefix: str | None = None,
+        allowlist: set[str] | None = None,
+        default_mode: str | None = None,
+    ) -> str | None:
+        prefix = (tag_prefix if tag_prefix is not None else SHUFFLE_TAG_PREFIX).strip().lower()
+        def_mode = (default_mode if default_mode is not None else DEFAULT_MODE).strip().lower()
+        if def_mode not in VALID_MODES:
+            def_mode = "random"
+
+        # 1. Check Jellyfin Tags
+        for raw_tag in playlist.get("Tags") or []:
+            tag = str(raw_tag).strip().lower()
+            if tag == prefix:
+                return def_mode
+            if tag.startswith(f"{prefix}:"):
+                mode = tag.split(":", 1)[1].strip()
+                if mode in VALID_MODES:
+                    return mode
+
+        # 2. Check Overview marker: [shuffle] or [shuffle:<mode>]
+        overview = str(playlist.get("Overview") or "")
+        if overview:
+            pattern = re.compile(r"\[" + re.escape(prefix) + r"(?::([a-z0-9-]+))?\]", re.IGNORECASE)
+            for match in pattern.finditer(overview):
+                raw_mode = match.group(1)
+                if not raw_mode:
+                    return def_mode
+                mode = raw_mode.strip().lower()
+                if mode in VALID_MODES:
+                    return mode
+
+        # 3. Check optional allowlist (playlist Name or ID)
+        eff_allow = PLAYLIST_ALLOWLIST if allowlist is None else {x.strip().lower() for x in allowlist if x.strip()}
+        if eff_allow:
+            eff_allow_no_hyphen = {x.replace("-", "") for x in eff_allow}
+            name_lower = str(playlist.get("Name") or "").strip().lower()
+            pid_lower = str(playlist.get("Id") or "").strip().lower()
+            pid_no_hyphen = pid_lower.replace("-", "")
+            if (
+                name_lower in eff_allow
+                or pid_lower in eff_allow
+                or pid_no_hyphen in eff_allow_no_hyphen
+            ):
+                return def_mode
+
+        return None
+
+
+    def _extract_item(raw: dict) -> dict:
+        ud = raw.get("UserData") or {}
+        return {
+            "id": str(raw["Id"]),
+            "entry_id": str(raw.get("PlaylistItemId") or raw["Id"]),
+            "series_id": raw.get("SeriesId"),
+            "album_id": raw.get("AlbumId"),
+            "played": bool(ud.get("Played", False)),
+            "play_count": int(ud.get("PlayCount") or 0),
+            "last_played": str(ud.get("LastPlayedDate") or ""),
+        }
+
+
+    def fetch_playlist_items(playlist_id: str, owner_user_id: str) -> list[dict]:
+        resp = jf_request(
+            f"/Playlists/{playlist_id}/Items",
+            query={
+                "userId": owner_user_id,
+                "Fields": "SeriesId,AlbumId,UserData",
+            },
+        )
+        raw_items = (resp or {}).get("Items") or []
+        return [_extract_item(item) for item in raw_items if item.get("Id")]
+
+
+    def discover_opted_in_playlists() -> list[dict]:
+        users = jf_request("/Users") or []
+        # Prefer administrators first so editable/owner association is deterministic
+        users_sorted = sorted(
+            users,
+            key=lambda u: (0 if (u.get("Policy") or {}).get("IsAdministrator") else 1, str(u.get("Name") or "")),
+        )
+
+        # Deduplicate playlists across users; prefer CanDelete=True and admin user
+        found = {}
+        for user in users_sorted:
+            uid = user.get("Id")
+            if not uid:
+                continue
+            is_admin = bool((user.get("Policy") or {}).get("IsAdministrator"))
+            res = jf_request(
+                f"/Users/{uid}/Items",
+                query={
+                    "IncludeItemTypes": "Playlist",
+                    "Recursive": "true",
+                    "Fields": "Tags,Overview,MediaType,Path,CanDelete",
+                },
+            )
+            for p in (res or {}).get("Items") or []:
+                pid = p.get("Id")
+                if not pid:
+                    continue
+                mode = detect_shuffle_mode(p)
+                if mode is None:
+                    continue
+                can_delete = bool(p.get("CanDelete", False))
+                rank = (0 if can_delete else 1, 0 if is_admin else 1)
+                existing = found.get(pid)
+                if existing is None or rank < existing["rank"]:
+                    found[pid] = {
+                        "id": str(pid),
+                        "name": str(p.get("Name") or pid),
+                        "owner_user_id": str(uid),
+                        "mode": mode,
+                        "rank": rank,
+                    }
+
+        result = []
+        for entry in found.values():
+            items = fetch_playlist_items(entry["id"], entry["owner_user_id"])
+            result.append(
+                {
+                    "id": entry["id"],
+                    "name": entry["name"],
+                    "owner_user_id": entry["owner_user_id"],
+                    "mode": entry["mode"],
+                    "items": items,
+                }
+            )
+        return result
+
+
+    def _shuffle_avoid_first(ids: list[str], prev_first_id: str | None) -> list[str]:
+        out = list(ids)
+        if len(out) <= 1:
+            return out
+        has_alt = prev_first_id is not None and any(x != prev_first_id for x in out)
+        for _ in range(5):
+            rng.shuffle(out)
+            if not has_alt or out[0] != prev_first_id:
+                return out
+        alt_indices = [idx for idx, val in enumerate(out) if idx > 0 and val != prev_first_id]
+        if alt_indices:
+            swap_idx = rng.choice(alt_indices)
+            out[0], out[swap_idx] = out[swap_idx], out[0]
+        return out
+
+
+    def _balanced_order(items: list[dict], prev_first_id: str | None) -> list[str]:
+        def build_once() -> list[str]:
+            groups: dict[str, list[str]] = {}
+            for item in items:
+                gkey = str(item.get("series_id") or item.get("album_id") or item["id"])
+                groups.setdefault(gkey, []).append(item["id"])
+            for gitems in groups.values():
+                rng.shuffle(gitems)
+
+            result = []
+            last_group = None
+            while groups:
+                eligible = [g for g in groups if g != last_group]
+                candidates = eligible if eligible else list(groups.keys())
+                max_len = max(len(groups[g]) for g in candidates)
+                best_groups = [g for g in candidates if len(groups[g]) == max_len]
+                chosen = rng.choice(best_groups)
+                result.append(groups[chosen].pop())
+                if not groups[chosen]:
+                    del groups[chosen]
+                last_group = chosen
+            return result
+
+        has_alt = prev_first_id is not None and len({i["id"] for i in items}) >= 2
+        result = build_once()
+        if not has_alt or result[0] != prev_first_id:
+            return result
+        for _ in range(5):
+            candidate = build_once()
+            if candidate[0] != prev_first_id:
+                return candidate
+        # Fallback: swap index 0 with a random item with a different ID
+        alt_indices = [idx for idx, val in enumerate(result) if idx > 0 and val != prev_first_id]
+        if alt_indices:
+            swap_idx = rng.choice(alt_indices)
+            result[0], result[swap_idx] = result[swap_idx], result[0]
+        return result
+
+
+    def compute_shuffled_order(items: list[dict], mode: str, prev_first_id: str | None = None) -> list[str]:
+        if len(items) <= 1:
+            return [i["id"] for i in items]
+
+        eff_mode = mode if mode in VALID_MODES else "random"
+
+        if eff_mode == "balanced":
+            return _balanced_order(items, prev_first_id)
+
+        if eff_mode == "unwatched":
+            unwatched = [i["id"] for i in items if not i.get("played")]
+            watched = [i["id"] for i in items if i.get("played")]
+            if unwatched:
+                unwatched = _shuffle_avoid_first(unwatched, prev_first_id)
+                watched = _shuffle_avoid_first(watched, None)
+            else:
+                watched = _shuffle_avoid_first(watched, prev_first_id)
+            return unwatched + watched
+
+        if eff_mode == "least-played":
+            decorated = [
+                (int(i.get("play_count") or 0), str(i.get("last_played") or ""), rng.random(), i["id"])
+                for i in items
+            ]
+            decorated.sort(key=lambda t: (t[0], t[1], t[2]))
+            if prev_first_id and decorated[0][3] == prev_first_id:
+                front_count = decorated[0][0]
+                same_tier_alts = [
+                    idx for idx, entry in enumerate(decorated)
+                    if idx > 0 and entry[0] == front_count and entry[3] != prev_first_id
+                ]
+                if same_tier_alts:
+                    swap_idx = rng.choice(same_tier_alts)
+                    decorated[0], decorated[swap_idx] = decorated[swap_idx], decorated[0]
+            return [entry[3] for entry in decorated]
+
+        return _shuffle_avoid_first([i["id"] for i in items], prev_first_id)
+
+
+    def _snapshot_path(playlist_id: str) -> Path:
+        return Path(SNAPSHOT_DIR) / f"{playlist_id}.json"
+
+
+    def _write_snapshot(playlist_id: str, name: str, owner_user_id: str, original_ids: list[str], target_ids: list[str]) -> Path:
+        Path(SNAPSHOT_DIR).mkdir(parents=True, exist_ok=True)
+        path = _snapshot_path(playlist_id)
+        tmp = path.with_suffix(".json.tmp")
+        data = {
+            "playlist_id": playlist_id,
+            "name": name,
+            "owner_user_id": owner_user_id,
+            "original_ids": original_ids,
+            "target_ids": target_ids,
+            "created_at": utc_now_iso(),
+        }
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+        return path
+
+
+    def _delete_playlist_entries(playlist_id: str, items: list[dict]):
+        # LinkedChild.ItemId equals the media item GUID, so RemoveItemFromPlaylistAsync
+        # deletes ALL occurrences of each entry_id. Deduplicate entry_ids before deleting.
+        seen = set()
+        unique_entry_ids = []
+        for item in items:
+            eid = str(item.get("entry_id") or item["id"])
+            if eid not in seen:
+                seen.add(eid)
+                unique_entry_ids.append(eid)
+
+        for chunk in _chunks(unique_entry_ids, CHUNK_SIZE):
+            jf_request(
+                f"/Playlists/{playlist_id}/Items",
+                method="DELETE",
+                query={"entryIds": ",".join(chunk)},
+            )
+
+
+    def _add_playlist_items(playlist_id: str, owner_user_id: str, item_ids: list[str]):
+        for chunk in _chunks(item_ids, CHUNK_SIZE):
+            jf_request(
+                f"/Playlists/{playlist_id}/Items",
+                method="POST",
+                query={
+                    "ids": ",".join(chunk),
+                    "userId": owner_user_id,
+                },
+            )
+
+
+    def reorder_playlist(
+        playlist_id: str,
+        name: str,
+        owner_user_id: str,
+        current_items: list[dict],
+        new_ids: list[str],
+        mode: str,
+    ) -> list[dict]:
+        original_ids = [i["id"] for i in current_items]
+        if sorted(original_ids) != sorted(new_ids):
+            raise RuntimeError(
+                f"Refusing to reorder playlist {name!r} ({playlist_id}): multiset mismatch "
+                f"(orig={len(original_ids)}, new={len(new_ids)})"
+            )
+
+        snap = _write_snapshot(playlist_id, name, owner_user_id, original_ids, new_ids)
+        log(f'Shuffling playlist "{name}" ({playlist_id}): {len(new_ids)} items, mode={mode}, owner={owner_user_id}')
+
+        _delete_playlist_entries(playlist_id, current_items)
+        _add_playlist_items(playlist_id, owner_user_id, new_ids)
+
+        verified = fetch_playlist_items(playlist_id, owner_user_id)
+        if len(verified) != len(new_ids):
+            raise RuntimeError(
+                f"Post-reorder count mismatch for playlist {name!r} ({playlist_id}): "
+                f"expected {len(new_ids)}, got {len(verified)}"
+            )
+
+        try:
+            snap.unlink()
+        except FileNotFoundError:
+            pass
+        return verified
+
+
+    def recover_pending_snapshots():
+        snap_dir = Path(SNAPSHOT_DIR)
+        if not snap_dir.is_dir():
+            return
+
+        for snap_file in sorted(snap_dir.glob("*.json")):
+            try:
+                with open(snap_file, "r", encoding="utf-8") as f:
+                    snap = json.load(f)
+            except Exception as exc:
+                log(f"Warning: unreadable snapshot {snap_file.name}: {exc}")
+                continue
+
+            pid = snap.get("playlist_id")
+            name = snap.get("name", pid)
+            owner_uid = snap.get("owner_user_id")
+            expected_ids = snap.get("target_ids") or snap.get("original_ids") or []
+            if not pid or not owner_uid:
+                log(f"Warning: invalid snapshot {snap_file.name}; removing")
+                snap_file.unlink(missing_ok=True)
+                continue
+
+            try:
+                current_items = fetch_playlist_items(pid, owner_uid)
+            except JellyfinHTTPError as exc:
+                if exc.status_code == 404:
+                    log(f"Snapshot {snap_file.name}: playlist no longer exists; removing snapshot")
+                    snap_file.unlink(missing_ok=True)
+                else:
+                    log(f"Warning: snapshot recovery check failed for {name!r}: {exc}")
+                continue
+            except Exception as exc:
+                log(f"Warning: snapshot recovery check failed for {name!r}: {exc}")
+                continue
+
+            cur_ids = [i["id"] for i in current_items]
+            if sorted(cur_ids) == sorted(expected_ids):
+                log(f'Snapshot recovery: playlist "{name}" ({pid}) already consistent ({len(cur_ids)} items); clearing snapshot')
+                snap_file.unlink(missing_ok=True)
+                continue
+
+            log(
+                f'Recovering playlist "{name}" ({pid}) from snapshot: '
+                f"current={len(cur_ids)} items, expected={len(expected_ids)} items"
+            )
+            try:
+                if current_items:
+                    _delete_playlist_entries(pid, current_items)
+                if expected_ids:
+                    _add_playlist_items(pid, owner_uid, expected_ids)
+                verified = fetch_playlist_items(pid, owner_uid)
+                if len(verified) == len(expected_ids):
+                    log(f'Recovered playlist "{name}" ({pid}) successfully ({len(verified)} items)')
+                    snap_file.unlink(missing_ok=True)
+                elif snap.get("original_ids") and expected_ids != snap["original_ids"]:
+                    log(f"Target restore count mismatch ({len(verified)} vs {len(expected_ids)}); trying original_ids")
+                    _delete_playlist_entries(pid, verified)
+                    _add_playlist_items(pid, owner_uid, snap["original_ids"])
+                    verified2 = fetch_playlist_items(pid, owner_uid)
+                    if len(verified2) == len(snap["original_ids"]):
+                        log(f'Recovered playlist "{name}" ({pid}) to original_ids ({len(verified2)} items)')
+                        snap_file.unlink(missing_ok=True)
+                    else:
+                        log(f"Error: recovery fallback count mismatch for {name!r} ({len(verified2)} vs {len(snap['original_ids'])})")
+                else:
+                    log(f"Error: recovery count mismatch for {name!r} ({len(verified)} vs {len(expected_ids)})")
+            except Exception as exc:
+                log(f'Error: failed recovering playlist "{name}" ({pid}): {exc}')
+
+
+    def _rebuild_item_index():
+        item_to_playlists.clear()
+        for pid, st in playlist_states.items():
+            for item_id in st.get("item_ids", []):
+                norm = _norm_id(item_id)
+                if norm:
+                    item_to_playlists.setdefault(norm, set()).add(pid)
+
+
+    def _publish_status(jellyfin_api_ok: bool | None = None, active_sessions: int | None = None, last_error: str | None = None, discovery_ts: str | None = None, session_ts: str | None = None):
+        tracked = []
+        for pid, st in sorted(playlist_states.items(), key=lambda kv: kv[1].get("name", "").lower()):
+            last_shuf = st.get("last_shuffled_ts")
+            tracked.append(
+                {
+                    "id": pid,
+                    "name": st.get("name"),
+                    "owner_user_id": st.get("owner_user_id"),
+                    "mode": st.get("mode"),
+                    "item_count": len(st.get("item_ids") or []),
+                    "in_use": bool(st.get("in_use", False)),
+                    "dirty": bool(st.get("dirty", False)),
+                    "last_shuffled_at": (
+                        datetime.fromtimestamp(last_shuf, tz=timezone.utc).isoformat()
+                        if last_shuf is not None
+                        else None
+                    ),
+                    "last_shuffle_reason": st.get("last_shuffle_reason"),
+                    "shuffle_count": int(st.get("shuffle_count") or 0),
+                    "last_error": st.get("last_error"),
+                }
+            )
+        with status_lock:
+            if jellyfin_api_ok is not None:
+                service_status["jellyfin_api_ok"] = jellyfin_api_ok
+            if active_sessions is not None:
+                service_status["active_sessions"] = active_sessions
+            if last_error is not None:
+                service_status["last_error"] = last_error or None
+            if discovery_ts is not None:
+                service_status["last_discovery_at"] = discovery_ts
+            if session_ts is not None:
+                service_status["last_session_poll_at"] = session_ts
+            service_status["tracked_playlists"] = tracked
+            service_status["updated_at"] = utc_now_iso()
+
+
+    def get_status_snapshot() -> dict:
+        with status_lock:
+            return json.loads(json.dumps(service_status))
+
+
+    def _execute_shuffle(pid: str, st: dict, items: list[dict], reason: str, now: float) -> bool:
+        prev_first_id = st["item_ids"][0] if st.get("item_ids") else None
+        new_ids = compute_shuffled_order(items, st["mode"], prev_first_id=prev_first_id)
+        verified = reorder_playlist(pid, st["name"], st["owner_user_id"], items, new_ids, st["mode"])
+        new_ordered_ids = [i["id"] for i in verified]
+        st["items"] = verified
+        st["item_ids"] = new_ordered_ids
+        st["item_signature"] = sorted(new_ordered_ids)
+        st["dirty"] = False
+        st["last_shuffled_ts"] = now
+        st["last_shuffle_reason"] = reason
+        st["shuffle_count"] = int(st.get("shuffle_count") or 0) + 1
+        st["last_error"] = None
+        log(f'Shuffled "{st["name"]}" ({pid}) [{reason}]: {len(new_ordered_ids)} items (count={st["shuffle_count"]})')
+        return True
+
+
+    def run_discovery_and_reconcile(force_shuffle_ids: set[str] | None = None, force_all: bool = False, respect_in_use: bool = True) -> dict:
+        """Discover opted-in playlists, reconcile state, and trigger any due shuffles.
+
+        Must be called while holding work_lock.
+        """
+        now = time.time()
+        summary = {"shuffled": [], "skipped": [], "errors": []}
+
+        recover_pending_snapshots()
+        discovered = discover_opted_in_playlists()
+        seen_ids = set()
+
+        for entry in discovered:
+            pid = entry["id"]
+            seen_ids.add(pid)
+            items = entry["items"]
+            item_ids = [i["id"] for i in items]
+            item_sig = sorted(item_ids)
+
+            st = playlist_states.get(pid)
+            if st is None:
+                st = {
+                    "name": entry["name"],
+                    "owner_user_id": entry["owner_user_id"],
+                    "mode": entry["mode"],
+                    "items": items,
+                    "item_ids": item_ids,
+                    "item_signature": item_sig,
+                    "in_use": False,
+                    "dirty": False,
+                    "last_active_ts": 0.0,
+                    "last_shuffled_ts": None,
+                    "last_shuffle_reason": None,
+                    "shuffle_count": 0,
+                    "last_error": None,
+                }
+                playlist_states[pid] = st
+                is_new = True
+                items_changed = False
+            else:
+                st["name"] = entry["name"]
+                st["owner_user_id"] = entry["owner_user_id"]
+                st["mode"] = entry["mode"]
+                items_changed = item_sig != st.get("item_signature")
+                st["items"] = items
+                st["item_ids"] = item_ids
+                st["item_signature"] = item_sig
+                is_new = False
+
+            manual_target = force_all or (force_shuffle_ids is not None and pid in force_shuffle_ids)
+
+            if len(item_ids) < 2:
+                if manual_target:
+                    summary["skipped"].append({"id": pid, "name": st["name"], "reason": "fewer than 2 items"})
+                continue
+
+            if respect_in_use and st.get("in_use"):
+                if manual_target:
+                    summary["skipped"].append({"id": pid, "name": st["name"], "reason": "playlist currently playing"})
+                continue
+
+            reason = None
+            last_shuf = st.get("last_shuffled_ts")
+            if manual_target:
+                reason = "manual"
+            elif is_new or last_shuf is None:
+                reason = "initial"
+            elif items_changed:
+                reason = "items_changed"
+            elif (
+                st.get("dirty")
+                and (now - float(st.get("last_active_ts") or 0.0)) >= POST_PLAYBACK_COOLDOWN_SEC
+                and (now - last_shuf) >= MIN_SHUFFLE_INTERVAL_SEC
+            ):
+                reason = "post_playback"
+            elif SCHEDULE_INTERVAL_SEC > 0 and (now - last_shuf) >= SCHEDULE_INTERVAL_SEC:
+                reason = "scheduled"
+
+            if reason is None:
+                continue
+
+            try:
+                _execute_shuffle(pid, st, items, reason, now)
+                summary["shuffled"].append({"id": pid, "name": st["name"], "mode": st["mode"], "reason": reason, "item_count": len(items)})
+            except Exception as exc:
+                msg = str(exc)
+                st["last_error"] = msg
+                log(f'Error shuffling "{st["name"]}" ({pid}): {msg}')
+                summary["errors"].append({"id": pid, "name": st["name"], "error": msg})
+
+        # Remove playlists that are no longer opted in or were deleted
+        for pid in list(playlist_states.keys()):
+            if pid not in seen_ids:
+                removed = playlist_states.pop(pid)
+                log(f'Stopped tracking playlist "{removed.get("name")}" ({pid})')
+
+        _rebuild_item_index()
+        _publish_status(jellyfin_api_ok=True, last_error="", discovery_ts=utc_now_iso())
+        return summary
+
+
+    def poll_sessions_once() -> list[tuple[str, dict]]:
+        """Poll Jellyfin /Sessions and update in_use/dirty state.
+
+        Returns list of (pid, state) pairs that are ready for post-playback reshuffle.
+        Must be called while holding work_lock.
+        """
+        sessions = jf_request("/Sessions") or []
+        now = time.time()
+        playing_count = 0
+        matched_pids = set()
+
+        for session in sessions:
+            np = session.get("NowPlayingItem")
+            if not np:
+                continue
+            playing_count += 1
+            active_item_ids = set()
+            np_id = np.get("Id")
+            if np_id:
+                active_item_ids.add(_norm_id(str(np_id)))
+            for q in session.get("NowPlayingQueue") or []:
+                qid = q.get("Id")
+                if qid:
+                    active_item_ids.add(_norm_id(str(qid)))
+
+            for aid in active_item_ids:
+                for pid in item_to_playlists.get(aid, ()):
+                    matched_pids.add(pid)
+
+        ready = []
+        for pid, st in playlist_states.items():
+            if pid in matched_pids:
+                if not st.get("in_use"):
+                    log(f'Detected active playback on playlist "{st["name"]}" ({pid})')
+                st["in_use"] = True
+                st["dirty"] = True
+                st["last_active_ts"] = now
+            else:
+                st["in_use"] = False
+                last_shuf = st.get("last_shuffled_ts") or 0.0
+                if (
+                    st.get("dirty")
+                    and len(st.get("item_ids") or []) >= 2
+                    and (now - float(st.get("last_active_ts") or 0.0)) >= POST_PLAYBACK_COOLDOWN_SEC
+                    and (now - last_shuf) >= MIN_SHUFFLE_INTERVAL_SEC
+                ):
+                    ready.append((pid, st))
+
+        _publish_status(jellyfin_api_ok=True, active_sessions=playing_count, session_ts=utc_now_iso())
+        return ready
+
+
+    def _parse_bool_param(qs: dict, key: str) -> bool:
+        vals = qs.get(key) or []
+        return any(str(v).strip().lower() in ("1", "true", "yes") for v in vals)
+
+
+    class StatusHandler(BaseHTTPRequestHandler):
+        def log_message(self, fmt, *args):
+            return
+
+        def _send_json(self, code: int, payload: dict):
+            body = json.dumps(payload, indent=2).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            path = urllib.parse.urlsplit(self.path).path
+            if path == "/healthz":
+                self._send_json(200, {"ok": True})
+            elif path == "/status":
+                self._send_json(200, get_status_snapshot())
+            else:
+                self._send_json(404, {"ok": False, "error": "not found"})
+
+        def do_POST(self):
+            parsed = urllib.parse.urlsplit(self.path)
+            path = parsed.path.rstrip("/")
+            qs = urllib.parse.parse_qs(parsed.query)
+            force = _parse_bool_param(qs, "force")
+
+            try:
+                content_len = int(self.headers.get("Content-Length", "0") or "0")
+                if content_len > 0:
+                    self.rfile.read(min(content_len, 65536))
+            except Exception:
+                pass
+
+            if path == "/shuffle":
+                with work_lock:
+                    try:
+                        summary = run_discovery_and_reconcile(force_all=True, respect_in_use=not force)
+                    except Exception as exc:
+                        _publish_status(jellyfin_api_ok=False, last_error=str(exc))
+                        self._send_json(500, {"ok": False, "error": str(exc)})
+                        return
+                self._send_json(200, {"ok": len(summary["errors"]) == 0, **summary})
+                return
+
+            if path.startswith("/shuffle/"):
+                target_pid = path.split("/shuffle/", 1)[1].strip()
+                if not target_pid:
+                    self._send_json(404, {"ok": False, "error": "missing playlist id"})
+                    return
+                with work_lock:
+                    try:
+                        # Refresh discovery first so newly tagged playlists are immediately found
+                        discover_list = discover_opted_in_playlists()
+                    except Exception as exc:
+                        _publish_status(jellyfin_api_ok=False, last_error=str(exc))
+                        self._send_json(500, {"ok": False, "error": str(exc)})
+                        return
+
+                    target_norm = _norm_id(target_pid)
+                    matched_id = None
+                    for entry in discover_list:
+                        if _norm_id(entry["id"]) == target_norm:
+                            matched_id = entry["id"]
+                            break
+
+                    if matched_id is None:
+                        self._send_json(404, {"ok": False, "error": f"opted-in playlist not found: {target_pid}"})
+                        return
+
+                    existing = playlist_states.get(matched_id)
+                    if existing and existing.get("in_use") and not force:
+                        self._send_json(409, {"ok": False, "error": f'playlist "{existing["name"]}" is currently playing (use ?force=true to override)'})
+                        return
+
+                    try:
+                        summary = run_discovery_and_reconcile(force_shuffle_ids={matched_id}, respect_in_use=not force)
+                    except Exception as exc:
+                        _publish_status(jellyfin_api_ok=False, last_error=str(exc))
+                        self._send_json(500, {"ok": False, "error": str(exc)})
+                        return
+
+                self._send_json(200, {"ok": len(summary["errors"]) == 0, **summary})
+                return
+
+            self._send_json(404, {"ok": False, "error": "not found"})
+
+
+    def start_http_server():
+        srv = ThreadingHTTPServer(("0.0.0.0", STATUS_PORT), StatusHandler)
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        log(f"Status HTTP server listening on :{STATUS_PORT} (/healthz, /status, POST /shuffle, POST /shuffle/<id>)")
+        return srv
+
+
+    def _handle_signal(signum, frame):
+        log(f"Received signal {signum}; shutting down...")
+        stop_event.set()
+
+
+    def main():
+        if not JELLYFIN_API_KEY:
+            log("ERROR: JELLYFIN_API_KEY is required")
+            sys.exit(1)
+
+        signal.signal(signal.SIGTERM, _handle_signal)
+        signal.signal(signal.SIGINT, _handle_signal)
+
+        Path(SNAPSHOT_DIR).mkdir(parents=True, exist_ok=True)
+        start_http_server()
+
+        log(
+            f"Starting jellyfin playlist-shuffler: url={JELLYFIN_URL}, prefix={SHUFFLE_TAG_PREFIX}, "
+            f"default_mode={DEFAULT_MODE}, session_poll={SESSION_POLL_SEC}s, "
+            f"discovery={DISCOVERY_INTERVAL_SEC}s, cooldown={POST_PLAYBACK_COOLDOWN_SEC}s, "
+            f"schedule={SCHEDULE_INTERVAL_SEC}s, chunk_size={CHUNK_SIZE}"
+        )
+
+        last_discovery_ts = 0.0
+        while not stop_event.is_set():
+            now = time.time()
+            try:
+                with work_lock:
+                    if now - last_discovery_ts >= DISCOVERY_INTERVAL_SEC:
+                        run_discovery_and_reconcile()
+                        last_discovery_ts = time.time()
+
+                    ready = poll_sessions_once()
+                    for pid, st in ready:
+                        try:
+                            fresh_items = fetch_playlist_items(pid, st["owner_user_id"])
+                            if len(fresh_items) < 2:
+                                st["dirty"] = False
+                                continue
+                            _execute_shuffle(pid, st, fresh_items, "post_playback", time.time())
+                        except Exception as exc:
+                            st["last_error"] = str(exc)
+                            log(f'Error post-playback shuffling "{st["name"]}" ({pid}): {exc}')
+                    if ready:
+                        _rebuild_item_index()
+                        _publish_status(jellyfin_api_ok=True, last_error="")
+            except Exception as exc:
+                log(f"Loop error: {exc}")
+                _publish_status(jellyfin_api_ok=False, last_error=str(exc))
+
+            stop_event.wait(SESSION_POLL_SEC)
+
+        log("Shutdown complete.")
+
+
+    if __name__ == "__main__":
+        main()
