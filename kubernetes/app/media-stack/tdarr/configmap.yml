@@ -13,8 +13,8 @@ data:
     Tdarr controller sidecar for homelab media-stack:
       1. Reads Tdarr's local auto-generated API key from /tdarr-configs/Tdarr_Node_Config.json
          (no static API keys committed to Git).
-      2. Hardens Tdarr global settings (cache-full pause, stall detector, low priority;
-         leaves autoAcceptTranscodes untouched for Manual Accept control in the UI).
+      2. Hardens Tdarr global settings (cache-full pause, stall detector, low priority,
+         autoAcceptTranscodes enabled).
       3. Sets internal node worker limits (1 GPU, 1 CPU, 1 healthcheck CPU).
       4. Seeds 3 Flows idempotently into FlowsJSONDB (never overwrites existing flows):
            - flow-tv-qsv    (transcode)       : Intel QSV HEVC 10-bit + lossless audio -> EAC3/AAC
@@ -76,6 +76,7 @@ data:
     }
 
     TARGET_GLOBAL_SETTINGS = {
+        "autoAcceptTranscodes": True,
         "autoPauseIfCacheFull": True,
         "autoPauseIfCacheFullThreshold": 15,
         "workerStallDetector": True,
@@ -965,7 +966,7 @@ data:
                         "closedCaptionScan": False,
                         "ffprobeShowData": False,
                         "schedule": default_library_schedule(),
-                        "autoAcceptTranscodes": False,
+                        "autoAcceptTranscodes": True,
                     }
                     tdarr_req("/api/v2/cruddb", "POST", {
                         "data": {"collection": "LibrarySettingsJSONDB", "mode": "insert", "docID": lib_id, "obj": doc}
