@@ -66,7 +66,7 @@ data:
     DESIRED_TAG_SET = set(DESIRED_TAGS)
     PROFILE_BY_TAG = {t: (fid, lbl) for t, fid, lbl in TAG_TO_PROFILE}
     MANAGED_LIB_PREFIXES = ("sonarr-series-", "jf-series-")
-    FLOW_SCHEMA_VERSION = 2
+    FLOW_SCHEMA_VERSION = 3
 
     TARGET_WORKER_LIMITS = {
         "healthcheckcpu": 1,
@@ -77,6 +77,7 @@ data:
 
     TARGET_GLOBAL_SETTINGS = {
         "autoAcceptTranscodes": True,
+        "stagedFileLimit": 300,
         "autoPauseIfCacheFull": True,
         "autoPauseIfCacheFullThreshold": 15,
         "workerStallDetector": True,
@@ -472,8 +473,8 @@ data:
         p = "fq"
         nodes = [
             _node(f"{p}_in", "Input File", "inputFile", "1.0.0", 480, 50),
-            _node(f"{p}_wt", "Use GPU Worker", "tagsWorkerType", "1.0.0", 480, 150, {"requiredWorkerType": "GPU"}),
-            _node(f"{p}_cv", "Already HEVC?", "checkVideoCodec", "1.0.0", 480, 260, {"codec": "hevc"}),
+            _node(f"{p}_cv", "Already HEVC?", "checkVideoCodec", "1.0.0", 480, 150, {"codec": "hevc"}),
+            _node(f"{p}_wt", "Use GPU Worker", "tagsWorkerType", "1.0.0", 240, 260, {"requiredWorkerType": "GPU"}),
             _node(f"{p}_fs", "Start FFmpeg", "ffmpegCommandStart", "1.0.0", 240, 380),
             _node(f"{p}_ve", "QSV HEVC ICQ 23", "ffmpegCommandSetVideoEncoder", "1.0.0", 240, 480, {
                 "outputCodec": "hevc",
@@ -491,9 +492,9 @@ data:
             _node(f"{p}_ex", "Execute FFmpeg", "ffmpegCommandExecute", "1.0.0", 240, 780),
         ]
         edges = [
-            _edge(f"{p}_e1", f"{p}_in", 1, f"{p}_wt"),
-            _edge(f"{p}_e2", f"{p}_wt", 1, f"{p}_cv"),
-            _edge(f"{p}_e3", f"{p}_cv", 2, f"{p}_fs"),
+            _edge(f"{p}_e1", f"{p}_in", 1, f"{p}_cv"),
+            _edge(f"{p}_e2", f"{p}_cv", 2, f"{p}_wt"),
+            _edge(f"{p}_e3", f"{p}_wt", 1, f"{p}_fs"),
             _edge(f"{p}_e4", f"{p}_fs", 1, f"{p}_ve"),
             _edge(f"{p}_e5", f"{p}_ve", 1, f"{p}_10"),
             _edge(f"{p}_e6", f"{p}_10", 1, f"{p}_ct"),
@@ -513,8 +514,8 @@ data:
         p = "fa"
         nodes = [
             _node(f"{p}_in", "Input File", "inputFile", "1.0.0", 480, 50),
-            _node(f"{p}_wt", "Use CPU Worker", "tagsWorkerType", "1.0.0", 480, 150, {"requiredWorkerType": "CPU"}),
-            _node(f"{p}_cv", "Already HEVC?", "checkVideoCodec", "1.0.0", 480, 260, {"codec": "hevc"}),
+            _node(f"{p}_cv", "Already HEVC?", "checkVideoCodec", "1.0.0", 480, 150, {"codec": "hevc"}),
+            _node(f"{p}_wt", "Use CPU Worker", "tagsWorkerType", "1.0.0", 240, 260, {"requiredWorkerType": "CPU"}),
             _node(f"{p}_fs", "Start FFmpeg", "ffmpegCommandStart", "1.0.0", 240, 380),
             _node(f"{p}_ve", "libx265 CRF 22", "ffmpegCommandSetVideoEncoder", "1.0.0", 240, 480, {
                 "outputCodec": "hevc",
@@ -536,9 +537,9 @@ data:
             _node(f"{p}_ex", "Execute FFmpeg", "ffmpegCommandExecute", "1.0.0", 240, 880),
         ]
         edges = [
-            _edge(f"{p}_e1", f"{p}_in", 1, f"{p}_wt"),
-            _edge(f"{p}_e2", f"{p}_wt", 1, f"{p}_cv"),
-            _edge(f"{p}_e3", f"{p}_cv", 2, f"{p}_fs"),
+            _edge(f"{p}_e1", f"{p}_in", 1, f"{p}_cv"),
+            _edge(f"{p}_e2", f"{p}_cv", 2, f"{p}_wt"),
+            _edge(f"{p}_e3", f"{p}_wt", 1, f"{p}_fs"),
             _edge(f"{p}_e4", f"{p}_fs", 1, f"{p}_ve"),
             _edge(f"{p}_e5", f"{p}_ve", 1, f"{p}_10"),
             _edge(f"{p}_e6", f"{p}_10", 1, f"{p}_ca"),
@@ -559,13 +560,13 @@ data:
         p = "f4"
         nodes = [
             _node(f"{p}_in", "Input File", "inputFile", "1.0.0", 480, 50),
-            _node(f"{p}_wt", "Use GPU Worker", "tagsWorkerType", "1.0.0", 480, 150, {"requiredWorkerType": "GPU"}),
-            _node(f"{p}_rs", "Is 4K?", "checkVideoResolution", "1.0.0", 480, 250),
-            _node(f"{p}_br", "Bitrate > 9 Mbps?", "checkOverallBitrate", "1.0.0", 300, 360, {
+            _node(f"{p}_rs", "Is 4K?", "checkVideoResolution", "1.0.0", 480, 150),
+            _node(f"{p}_br", "Bitrate > 9 Mbps?", "checkOverallBitrate", "1.0.0", 300, 250, {
                 "unit": "kbps",
                 "greaterThan": "9000",
                 "lessThan": "200000",
             }),
+            _node(f"{p}_wt", "Use GPU Worker", "tagsWorkerType", "1.0.0", 240, 360, {"requiredWorkerType": "GPU"}),
             _node(f"{p}_fs", "Start FFmpeg", "ffmpegCommandStart", "1.0.0", 240, 470),
             _node(f"{p}_ve", "QSV HEVC 4K HDR", "ffmpegCommandSetVideoEncoder", "1.0.0", 240, 570, {
                 "outputCodec": "hevc",
@@ -591,11 +592,11 @@ data:
             _node(f"{p}_ex", "Execute FFmpeg", "ffmpegCommandExecute", "1.0.0", 240, 1070),
         ]
         edges = [
-            _edge(f"{p}_e1", f"{p}_in", 1, f"{p}_wt"),
-            _edge(f"{p}_e2", f"{p}_wt", 1, f"{p}_rs"),
-            _edge(f"{p}_e3", f"{p}_rs", 6, f"{p}_br"),  # 4KUHD
-            _edge(f"{p}_e4", f"{p}_rs", 7, f"{p}_br"),  # DCI4K
-            _edge(f"{p}_e5", f"{p}_br", 1, f"{p}_fs"),
+            _edge(f"{p}_e1", f"{p}_in", 1, f"{p}_rs"),
+            _edge(f"{p}_e2", f"{p}_rs", 6, f"{p}_br"),  # 4KUHD
+            _edge(f"{p}_e3", f"{p}_rs", 7, f"{p}_br"),  # DCI4K
+            _edge(f"{p}_e4", f"{p}_br", 1, f"{p}_wt"),
+            _edge(f"{p}_e5", f"{p}_wt", 1, f"{p}_fs"),
             _edge(f"{p}_e6", f"{p}_fs", 1, f"{p}_ve"),
             _edge(f"{p}_e7", f"{p}_ve", 1, f"{p}_10"),
             _edge(f"{p}_e8", f"{p}_10", 1, f"{p}_vb"),
