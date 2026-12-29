@@ -66,6 +66,7 @@ data:
     DESIRED_TAG_SET = set(DESIRED_TAGS)
     PROFILE_BY_TAG = {t: (fid, lbl) for t, fid, lbl in TAG_TO_PROFILE}
     MANAGED_LIB_PREFIXES = ("sonarr-series-", "jf-series-")
+    FLOW_SCHEMA_VERSION = 2
 
     TARGET_WORKER_LIMITS = {
         "healthcheckcpu": 1,
@@ -364,7 +365,7 @@ data:
         }
 
 
-    def _append_audio_and_post_steps(p, nodes, edges, entry_edges, base_y):
+    def _append_audio_and_post_steps(p, nodes, edges, transcoded_entries, already_hevc_entries, base_y):
         jf_headers = json.dumps({
             "Authorization": f'MediaBrowser Token="{JELLYFIN_API_KEY}"',
             "Content-Type": "application/json",
@@ -415,7 +416,7 @@ data:
             }),
         ])
 
-        for i, (src, handle) in enumerate(entry_edges):
+        for i, (src, handle) in enumerate(transcoded_entries):
             edges.append(_edge(f"{p}_ae{i}", src, handle, f"{p}_af"))
 
         edges.extend([
@@ -443,6 +444,27 @@ data:
             _edge(f"{p}_e_sn1", f"{p}_sn", 1, f"{p}_jf"),
             _edge(f"{p}_e_sn2", f"{p}_sn", 2, f"{p}_jf"),
         ])
+
+        if already_hevc_entries:
+            nodes.extend([
+                _node(f"{p}_af2", "Has FLAC? (HEVC)", "checkAudioCodec", "1.0.0", 1100, base_y, {"codec": "flac", "checkBitrate": "false"}),
+                _node(f"{p}_at2", "Has TrueHD? (HEVC)", "checkAudioCodec", "1.0.0", 1320, base_y, {"codec": "truehd", "checkBitrate": "false"}),
+                _node(f"{p}_ad2", "Has DTS? (HEVC)", "checkAudioCodec", "1.0.0", 1540, base_y, {"codec": "dts", "checkBitrate": "false"}),
+                _node(f"{p}_ac2", "Has DCA? (HEVC)", "checkAudioCodec", "1.0.0", 1760, base_y, {"codec": "dca", "checkBitrate": "false"}),
+            ])
+            for i, (src, handle) in enumerate(already_hevc_entries):
+                edges.append(_edge(f"{p}_ah{i}", src, handle, f"{p}_af2"))
+            # Already-HEVC + lossless audio still converts audio -> size check -> staging.
+            # Already-HEVC + no lossless audio exits cleanly (no outgoing edge on _ac2 output 2 -> Not required).
+            edges.extend([
+                _edge(f"{p}_e_af21", f"{p}_af2", 1, f"{p}_ch6"),
+                _edge(f"{p}_e_af22", f"{p}_af2", 2, f"{p}_at2"),
+                _edge(f"{p}_e_at21", f"{p}_at2", 1, f"{p}_ch6"),
+                _edge(f"{p}_e_at22", f"{p}_at2", 2, f"{p}_ad2"),
+                _edge(f"{p}_e_ad21", f"{p}_ad2", 1, f"{p}_ch6"),
+                _edge(f"{p}_e_ad22", f"{p}_ad2", 2, f"{p}_ac2"),
+                _edge(f"{p}_e_ac21", f"{p}_ac2", 1, f"{p}_ch6"),
+            ])
 
 
     def build_flow_qsv() -> dict:
@@ -476,10 +498,11 @@ data:
             _edge(f"{p}_e6", f"{p}_10", 1, f"{p}_ct"),
             _edge(f"{p}_e7", f"{p}_ct", 1, f"{p}_ex"),
         ]
-        _append_audio_and_post_steps(p, nodes, edges, [(f"{p}_ex", 1), (f"{p}_cv", 1)], base_y=920)
+        _append_audio_and_post_steps(p, nodes, edges, [(f"{p}_ex", 1)], [(f"{p}_cv", 1)], base_y=920)
         return {
             "_id": "flow-tv-qsv",
             "name": "TV - QSV HEVC 10-bit",
+            "controllerVersion": FLOW_SCHEMA_VERSION,
             "flowPlugins": nodes,
             "flowEdges": edges,
         }
@@ -521,10 +544,11 @@ data:
             _edge(f"{p}_e7", f"{p}_ca", 1, f"{p}_ct"),
             _edge(f"{p}_e8", f"{p}_ct", 1, f"{p}_ex"),
         ]
-        _append_audio_and_post_steps(p, nodes, edges, [(f"{p}_ex", 1), (f"{p}_cv", 1)], base_y=1020)
+        _append_audio_and_post_steps(p, nodes, edges, [(f"{p}_ex", 1)], [(f"{p}_cv", 1)], base_y=1020)
         return {
             "_id": "flow-tv-anime",
             "name": "TV - Anime x265 10-bit",
+            "controllerVersion": FLOW_SCHEMA_VERSION,
             "flowPlugins": nodes,
             "flowEdges": edges,
         }
@@ -578,10 +602,11 @@ data:
             _edge(f"{p}_e10", f"{p}_ca", 1, f"{p}_ct"),
             _edge(f"{p}_e11", f"{p}_ct", 1, f"{p}_ex"),
         ]
-        _append_audio_and_post_steps(p, nodes, edges, [(f"{p}_ex", 1)], base_y=1210)
+        _append_audio_and_post_steps(p, nodes, edges, [(f"{p}_ex", 1)], [], base_y=1210)
         return {
             "_id": "flow-tv-4k",
             "name": "TV - 4K HDR Compress",
+            "controllerVersion": FLOW_SCHEMA_VERSION,
             "flowPlugins": nodes,
             "flowEdges": edges,
         }
@@ -608,17 +633,32 @@ data:
     def ensure_flows():
         seeded = []
         existing = tdarr_req("/api/v2/cruddb", "POST", {"data": {"collection": "FlowsJSONDB", "mode": "getAll"}}) or []
-        existing_ids = {f.get("_id") for f in existing if isinstance(f, dict)}
+        existing_by_id = {f.get("_id"): f for f in existing if isinstance(f, dict) and f.get("_id")}
         for builder in (build_flow_qsv, build_flow_anime, build_flow_4k):
             flow = builder()
             fid = flow["_id"]
-            if fid in existing_ids:
-                seeded.append(fid)
-                continue
-            tdarr_req("/api/v2/cruddb", "POST", {
-                "data": {"collection": "FlowsJSONDB", "mode": "insert", "docID": fid, "obj": flow}
-            })
-            log(f"Seeded Tdarr flow: {fid} ({flow['name']})")
+            if fid not in existing_by_id:
+                tdarr_req("/api/v2/cruddb", "POST", {
+                    "data": {"collection": "FlowsJSONDB", "mode": "insert", "docID": fid, "obj": flow}
+                })
+                log(f"Seeded Tdarr flow: {fid} ({flow['name']}, schema v{FLOW_SCHEMA_VERSION})")
+            else:
+                cur_ver = int(existing_by_id[fid].get("controllerVersion") or 0)
+                if cur_ver < FLOW_SCHEMA_VERSION:
+                    tdarr_req("/api/v2/cruddb", "POST", {
+                        "data": {
+                            "collection": "FlowsJSONDB",
+                            "mode": "update",
+                            "docID": fid,
+                            "obj": {
+                                "name": flow["name"],
+                                "flowPlugins": flow["flowPlugins"],
+                                "flowEdges": flow["flowEdges"],
+                                "controllerVersion": FLOW_SCHEMA_VERSION,
+                            },
+                        }
+                    })
+                    log(f"Upgraded Tdarr flow: {fid} to schema v{FLOW_SCHEMA_VERSION}")
             seeded.append(fid)
         update_status(flows_seeded=seeded)
 
@@ -710,6 +750,38 @@ data:
             log(f"Propagated Sonarr tag -> Jellyfin for '{title}': {desired_tag or 'off'}")
         except Exception as exc:
             log(f"Warning: could not mirror tag to Jellyfin for '{title}' (still active in Tdarr/Sonarr): {exc}")
+
+
+    def default_flow_decision_maker() -> dict:
+        return {
+            "settingsFlows": True,
+            "settingsPlugin": False,
+            "settingsVideo": False,
+            "settingsAudio": False,
+            "videoExcludeSwitch": True,
+            "video_codec_names_exclude": [
+                {"codec": "hevc", "checked": False},
+                {"codec": "h264", "checked": True},
+            ],
+            "video_size_range_include": {"min": 0, "max": 100000},
+            "video_height_range_include": {"min": 0, "max": 3000},
+            "video_width_range_include": {"min": 0, "max": 4000},
+            "audioExcludeSwitch": True,
+            "audio_codec_names_exclude": [
+                {"codec": "mp3", "checked": True},
+                {"codec": "aac", "checked": False},
+            ],
+            "audio_size_range_include": {"min": 0, "max": 10},
+        }
+
+
+    def default_library_schedule() -> list:
+        days = ("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
+        return [
+            {"_id": f"{day}:{h:02d}-{(h + 1) % 24:02d}", "checked": True}
+            for day in days
+            for h in range(24)
+        ]
 
 
     def sync_tagged_shows():
@@ -865,20 +937,34 @@ data:
                         "cache": "/temp",
                         "priority": 0,
                         "processLibrary": True,
+                        "processTranscodes": True,
+                        "processHealthChecks": True,
                         "scanOnStart": True,
                         "folderWatching": True,
                         "useFsEvents": False,
                         "scheduledScanFindNew": True,
+                        "scanButtons": True,
                         "flowId": spec["flowId"],
-                        "flowEnabled": True,
+                        "decisionMaker": default_flow_decision_maker(),
                         "container": ".mkv",
                         "containerFilter": "mkv,mp4,mov,m4v,mpg,mpeg,avi,flv,webm,wmv,ts",
                         "foldersToIgnore": "",
-                        "scanTypes": {
-                            "exifToolScan": True,
-                            "mediaInfoScan": True,
-                            "closedCaptionScan": False,
-                        },
+                        "folderToFolderConversion": False,
+                        "folderToFolderConversionDeleteSource": False,
+                        "folderToFolderRecordHistory": True,
+                        "copyIfConditionsMet": False,
+                        "pluginCommunity": True,
+                        "pluginIDs": [],
+                        "navItemSelected": "navSourceFolder",
+                        "handbrakescan": True,
+                        "ffmpegscan": False,
+                        "handbrake": True,
+                        "ffmpeg": False,
+                        "exifToolScan": True,
+                        "mediaInfoScan": True,
+                        "closedCaptionScan": False,
+                        "ffprobeShowData": False,
+                        "schedule": default_library_schedule(),
                         "autoAcceptTranscodes": False,
                     }
                     tdarr_req("/api/v2/cruddb", "POST", {
@@ -899,10 +985,30 @@ data:
                         updates["folder"] = folder
                     if existing.get("flowId") != spec["flowId"]:
                         updates["flowId"] = spec["flowId"]
-                    if not existing.get("flowEnabled", False):
-                        updates["flowEnabled"] = True
+                    dm = existing.get("decisionMaker")
+                    if (
+                        not isinstance(dm, dict)
+                        or not dm.get("settingsFlows")
+                        or dm.get("settingsPlugin")
+                        or dm.get("settingsVideo")
+                        or dm.get("settingsAudio")
+                    ):
+                        updates["decisionMaker"] = default_flow_decision_maker()
                     if not existing.get("processLibrary", False):
                         updates["processLibrary"] = True
+                    if not existing.get("processTranscodes", False):
+                        updates["processTranscodes"] = True
+                    if existing.get("processHealthChecks") is None:
+                        updates["processHealthChecks"] = True
+                    if not existing.get("handbrakescan", False) and not existing.get("ffmpegscan", False):
+                        updates["handbrakescan"] = True
+                        updates["ffmpegscan"] = False
+                    if existing.get("exifToolScan") is None:
+                        updates["exifToolScan"] = True
+                    if existing.get("mediaInfoScan") is None:
+                        updates["mediaInfoScan"] = True
+                    if not isinstance(existing.get("schedule"), list) or len(existing.get("schedule")) == 0:
+                        updates["schedule"] = default_library_schedule()
                     if updates:
                         tdarr_req("/api/v2/cruddb", "POST", {
                             "data": {"collection": "LibrarySettingsJSONDB", "mode": "update", "docID": lib_id, "obj": updates}
