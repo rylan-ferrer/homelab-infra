@@ -14,8 +14,17 @@ spec:
       labels:
         app: intel-gpu-plugin
     spec:
-      nodeSelector:
-        kubernetes.io/hostname: k3s-worker-2
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: kubernetes.io/hostname
+                    operator: In
+                    values:
+                      - k3s-worker-1
+                      - k3s-worker-2
+                      - k3s-worker-4
       containers:
         - name: intel-gpu-plugin
           image: intel/intel-gpu-plugin:0.37.3

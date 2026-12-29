@@ -39,6 +39,7 @@ resources:
   - tdarr/pvc.yml
   - tdarr/configmap.yml
   - tdarr/deployment.yml
+  - tdarr/nodes.yml
   - tdarr/service.yml
   - arr-config-job.yml
   - backup-cronjob.yml

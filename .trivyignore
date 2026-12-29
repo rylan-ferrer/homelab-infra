@@ -35,3 +35,6 @@ KSV-0022 kubernetes/app/media-stack/jellydash/deployment.yml
 KSV-0012 kubernetes/app/media-stack/tdarr/deployment.yml
 KSV-0014 kubernetes/app/media-stack/tdarr/deployment.yml
 KSV-0022 kubernetes/app/media-stack/tdarr/deployment.yml
+KSV-0012 kubernetes/app/media-stack/tdarr/nodes.yml
+KSV-0014 kubernetes/app/media-stack/tdarr/nodes.yml
+KSV-0022 kubernetes/app/media-stack/tdarr/nodes.yml

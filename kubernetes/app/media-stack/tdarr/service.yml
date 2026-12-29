@@ -22,3 +22,21 @@ spec:
       port: 8081
       targetPort: controller
       protocol: TCP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tdarr-server-internal
+  namespace: media
+  labels:
+    app: tdarr
+    app.kubernetes.io/part-of: media-stack
+spec:
+  type: ClusterIP
+  selector:
+    app: tdarr
+  ports:
+    - name: server
+      port: 8266
+      targetPort: server
+      protocol: TCP

@@ -66,13 +66,19 @@ data:
     DESIRED_TAG_SET = set(DESIRED_TAGS)
     PROFILE_BY_TAG = {t: (fid, lbl) for t, fid, lbl in TAG_TO_PROFILE}
     MANAGED_LIB_PREFIXES = ("sonarr-series-", "jf-series-")
-    FLOW_SCHEMA_VERSION = 3
+    FLOW_SCHEMA_VERSION = 4
 
-    TARGET_WORKER_LIMITS = {
+    TARGET_WORKER_LIMITS_GPU = {
         "healthcheckcpu": 1,
         "healthcheckgpu": 0,
         "transcodecpu": 1,
         "transcodegpu": 1,
+    }
+    TARGET_WORKER_LIMITS_CPU = {
+        "healthcheckcpu": 1,
+        "healthcheckgpu": 0,
+        "transcodecpu": 1,
+        "transcodegpu": 0,
     }
 
     TARGET_GLOBAL_SETTINGS = {
@@ -94,6 +100,7 @@ data:
         "tdarr_ok": False,
         "tdarr_version": None,
         "tdarr_nodes_paused": None,
+        "tdarr_nodes_online": 0,
         "tdarr_worker_limits": None,
         "global_settings_ok": False,
         "flows_seeded": [],
@@ -474,9 +481,14 @@ data:
         nodes = [
             _node(f"{p}_in", "Input File", "inputFile", "1.0.0", 480, 50),
             _node(f"{p}_cv", "Already HEVC?", "checkVideoCodec", "1.0.0", 480, 150, {"codec": "hevc"}),
-            _node(f"{p}_wt", "Use GPU Worker", "tagsWorkerType", "1.0.0", 240, 260, {"requiredWorkerType": "GPU"}),
-            _node(f"{p}_fs", "Start FFmpeg", "ffmpegCommandStart", "1.0.0", 240, 380),
-            _node(f"{p}_ve", "QSV HEVC ICQ 23", "ffmpegCommandSetVideoEncoder", "1.0.0", 240, 480, {
+            _node(f"{p}_br", "Bitrate > 2.5 Mbps?", "checkOverallBitrate", "1.0.0", 240, 220, {
+                "unit": "kbps",
+                "greaterThan": "2500",
+                "lessThan": "200000",
+            }),
+            _node(f"{p}_wt", "Use GPU Worker", "tagsWorkerType", "1.0.0", 240, 320, {"requiredWorkerType": "GPU"}),
+            _node(f"{p}_fs", "Start FFmpeg", "ffmpegCommandStart", "1.0.0", 240, 420),
+            _node(f"{p}_ve", "QSV HEVC ICQ 23", "ffmpegCommandSetVideoEncoder", "1.0.0", 240, 510, {
                 "outputCodec": "hevc",
                 "ffmpegPresetEnabled": "true",
                 "ffmpegPreset": "medium",
@@ -487,20 +499,21 @@ data:
                 "hardwareDecoding": "true",
                 "forceEncoding": "false",
             }),
-            _node(f"{p}_10", "10-bit Video", "ffmpegCommand10BitVideo", "1.0.0", 240, 580),
-            _node(f"{p}_ct", "Set MKV Container", "ffmpegCommandSetContainer", "1.0.0", 240, 680, {"container": "mkv", "forceConform": "true"}),
+            _node(f"{p}_10", "10-bit Video", "ffmpegCommand10BitVideo", "1.0.0", 240, 600),
+            _node(f"{p}_ct", "Set MKV Container", "ffmpegCommandSetContainer", "1.0.0", 240, 690, {"container": "mkv", "forceConform": "true"}),
             _node(f"{p}_ex", "Execute FFmpeg", "ffmpegCommandExecute", "1.0.0", 240, 780),
         ]
         edges = [
             _edge(f"{p}_e1", f"{p}_in", 1, f"{p}_cv"),
-            _edge(f"{p}_e2", f"{p}_cv", 2, f"{p}_wt"),
+            _edge(f"{p}_e2", f"{p}_cv", 2, f"{p}_br"),
+            _edge(f"{p}_e2b", f"{p}_br", 1, f"{p}_wt"),
             _edge(f"{p}_e3", f"{p}_wt", 1, f"{p}_fs"),
             _edge(f"{p}_e4", f"{p}_fs", 1, f"{p}_ve"),
             _edge(f"{p}_e5", f"{p}_ve", 1, f"{p}_10"),
             _edge(f"{p}_e6", f"{p}_10", 1, f"{p}_ct"),
             _edge(f"{p}_e7", f"{p}_ct", 1, f"{p}_ex"),
         ]
-        _append_audio_and_post_steps(p, nodes, edges, [(f"{p}_ex", 1)], [(f"{p}_cv", 1)], base_y=920)
+        _append_audio_and_post_steps(p, nodes, edges, [(f"{p}_ex", 1)], [(f"{p}_cv", 1), (f"{p}_br", 2)], base_y=920)
         return {
             "_id": "flow-tv-qsv",
             "name": "TV - QSV HEVC 10-bit",
@@ -531,7 +544,7 @@ data:
             _node(f"{p}_10", "10-bit Video", "ffmpegCommand10BitVideo", "1.0.0", 240, 580),
             _node(f"{p}_ca", "Limit x265 Threads", "ffmpegCommandCustomArguments", "1.0.0", 240, 680, {
                 "inputArguments": "",
-                "outputArguments": "-x265-params pools=2",
+                "outputArguments": "-x265-params pools=3",
             }),
             _node(f"{p}_ct", "Set MKV Container", "ffmpegCommandSetContainer", "1.0.0", 240, 780, {"container": "mkv", "forceConform": "true"}),
             _node(f"{p}_ex", "Execute FFmpeg", "ffmpegCommandExecute", "1.0.0", 240, 880),
@@ -666,15 +679,25 @@ data:
 
 
     def ensure_node_worker_limits(nodes: dict):
+        totals = {
+            "healthcheckcpu": 0,
+            "healthcheckgpu": 0,
+            "transcodecpu": 0,
+            "transcodegpu": 0,
+        }
         for nid, ninfo in nodes.items():
+            nname = str(ninfo.get("nodeName") or nid)
+            target = TARGET_WORKER_LIMITS_CPU if nname.endswith("-cpu") else TARGET_WORKER_LIMITS_GPU
+            for k in totals:
+                totals[k] += target[k]
             cur = ninfo.get("workerLimits") or {}
-            if cur == TARGET_WORKER_LIMITS:
+            if cur == target:
                 continue
             tdarr_req("/api/v2/update-node", "POST", {
-                "data": {"nodeID": nid, "nodeUpdates": {"workerLimits": TARGET_WORKER_LIMITS}}
+                "data": {"nodeID": nid, "nodeUpdates": {"workerLimits": target}}
             })
-            log(f"Set workerLimits on node {ninfo.get('nodeName', nid)} ({nid}): {TARGET_WORKER_LIMITS}")
-        update_status(tdarr_worker_limits=TARGET_WORKER_LIMITS)
+            log(f"Set workerLimits on node {nname} ({nid}): {target}")
+        update_status(tdarr_worker_limits=totals, tdarr_nodes_online=len(nodes))
 
 
     def set_nodes_paused(paused: bool, nodes: dict):

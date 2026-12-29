@@ -1,0 +1,209 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: tdarr-node-gpu
+  namespace: media
+  labels:
+    app: tdarr-node
+    tdarr-role: gpu
+    app.kubernetes.io/part-of: media-stack
+spec:
+  selector:
+    matchLabels:
+      app: tdarr-node
+      tdarr-role: gpu
+  template:
+    metadata:
+      labels:
+        app: tdarr-node
+        tdarr-role: gpu
+        app.kubernetes.io/part-of: media-stack
+    spec:
+      automountServiceAccountToken: false
+      # Schedule on Intel UHD 630 worker nodes (k3s-worker-2 runs the internal node in tdarr-app).
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: kubernetes.io/hostname
+                    operator: In
+                    values:
+                      - k3s-worker-1
+                      - k3s-worker-4
+      securityContext:
+        fsGroup: 1000
+        supplementalGroups:
+          - 992
+      containers:
+        - name: tdarr-node
+          image: ghcr.io/haveagitgat/tdarr_node:3.14.00
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: TZ
+              value: America/Los_Angeles
+            - name: PUID
+              value: "1000"
+            - name: PGID
+              value: "1000"
+            - name: UMASK_SET
+              value: "002"
+            - name: inContainer
+              value: "true"
+            - name: ffmpegVersion
+              value: "7"
+            - name: serverIP
+              value: tdarr-server-internal.media.svc.cluster.local
+            - name: serverPort
+              value: "8266"
+            - name: serverURL
+              value: http://tdarr-server-internal.media.svc.cluster.local:8266
+            - name: KUBE_NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: nodeName
+              value: "$(KUBE_NODE_NAME)-gpu"
+          envFrom:
+            # Created out-of-band (never committed to Git); provides apiKey for Tdarr server auth
+            - secretRef:
+                name: tdarr-node-auth
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+              gpu.intel.com/i915: "1"
+            limits:
+              cpu: 3000m
+              memory: 2560Mi
+              gpu.intel.com/i915: "1"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: false
+          volumeMounts:
+            - name: tdarr-configs
+              mountPath: /app/configs
+            - name: tdarr-logs
+              mountPath: /app/logs
+            - name: tdarr-cache
+              mountPath: /temp
+              subPath: tdarr-cache
+            - name: media
+              mountPath: /media
+            - name: media2
+              mountPath: /media2
+      volumes:
+        - name: tdarr-configs
+          emptyDir:
+            sizeLimit: 128Mi
+        - name: tdarr-logs
+          emptyDir:
+            sizeLimit: 256Mi
+        - name: tdarr-cache
+          persistentVolumeClaim:
+            claimName: media-staging-pvc
+        - name: media
+          persistentVolumeClaim:
+            claimName: media-nfs-pvc
+        - name: media2
+          persistentVolumeClaim:
+            claimName: media-nfs-2-pvc
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: tdarr-node-cpu
+  namespace: media
+  labels:
+    app: tdarr-node
+    tdarr-role: cpu
+    app.kubernetes.io/part-of: media-stack
+spec:
+  selector:
+    matchLabels:
+      app: tdarr-node
+      tdarr-role: cpu
+  template:
+    metadata:
+      labels:
+        app: tdarr-node
+        tdarr-role: cpu
+        app.kubernetes.io/part-of: media-stack
+    spec:
+      automountServiceAccountToken: false
+      # node3 (k3s-worker-3) has an NVIDIA Quadro K620 (GM107 / Maxwell Gen 1) with no HEVC NVENC; use Xeon CPU for libx265.
+      nodeSelector:
+        kubernetes.io/hostname: k3s-worker-3
+      securityContext:
+        fsGroup: 1000
+      containers:
+        - name: tdarr-node
+          image: ghcr.io/haveagitgat/tdarr_node:3.14.00
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: TZ
+              value: America/Los_Angeles
+            - name: PUID
+              value: "1000"
+            - name: PGID
+              value: "1000"
+            - name: UMASK_SET
+              value: "002"
+            - name: inContainer
+              value: "true"
+            - name: ffmpegVersion
+              value: "7"
+            - name: serverIP
+              value: tdarr-server-internal.media.svc.cluster.local
+            - name: serverPort
+              value: "8266"
+            - name: serverURL
+              value: http://tdarr-server-internal.media.svc.cluster.local:8266
+            - name: KUBE_NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: nodeName
+              value: "$(KUBE_NODE_NAME)-cpu"
+          envFrom:
+            # Created out-of-band (never committed to Git); provides apiKey for Tdarr server auth
+            - secretRef:
+                name: tdarr-node-auth
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: 3000m
+              memory: 2560Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: false
+          volumeMounts:
+            - name: tdarr-configs
+              mountPath: /app/configs
+            - name: tdarr-logs
+              mountPath: /app/logs
+            - name: tdarr-cache
+              mountPath: /temp
+              subPath: tdarr-cache
+            - name: media
+              mountPath: /media
+            - name: media2
+              mountPath: /media2
+      volumes:
+        - name: tdarr-configs
+          emptyDir:
+            sizeLimit: 128Mi
+        - name: tdarr-logs
+          emptyDir:
+            sizeLimit: 256Mi
+        - name: tdarr-cache
+          persistentVolumeClaim:
+            claimName: media-staging-pvc
+        - name: media
+          persistentVolumeClaim:
+            claimName: media-nfs-pvc
+        - name: media2
+          persistentVolumeClaim:
+            claimName: media-nfs-2-pvc
