@@ -81,6 +81,12 @@ spec:
           podSelector:
             matchLabels:
               app: media-mover
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: media
+          podSelector:
+            matchLabels:
+              app: tdarr
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

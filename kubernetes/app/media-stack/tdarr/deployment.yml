@@ -132,7 +132,7 @@ spec:
             - name: IDLE_COOLDOWN_SEC
               value: "120"
             - name: TAG_SYNC_INTERVAL_SEC
-              value: "60"
+              value: "30"
             - name: JELLYFIN_CHECK_INTERVAL_SEC
               value: "15"
             - name: STATUS_PORT
@@ -183,6 +183,12 @@ spec:
               readOnly: true
             - name: tdarr-configs
               mountPath: /tdarr-configs
+              readOnly: true
+            - name: media
+              mountPath: /media
+              readOnly: true
+            - name: media2
+              mountPath: /media2
               readOnly: true
             - name: tmp
               mountPath: /tmp

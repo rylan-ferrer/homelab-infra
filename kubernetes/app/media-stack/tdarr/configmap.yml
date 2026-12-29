@@ -13,17 +13,20 @@ data:
     Tdarr controller sidecar for homelab media-stack:
       1. Reads Tdarr's local auto-generated API key from /tdarr-configs/Tdarr_Node_Config.json
          (no static API keys committed to Git).
-      2. Sets internal node worker limits (1 GPU, 1 CPU, 1 healthcheck CPU).
-      3. Seeds 3 Flows idempotently into FlowsJSONDB (never overwrites existing flows):
+      2. Hardens Tdarr global settings (cache-full pause, stall detector, low priority;
+         leaves autoAcceptTranscodes untouched for Manual Accept control in the UI).
+      3. Sets internal node worker limits (1 GPU, 1 CPU, 1 healthcheck CPU).
+      4. Seeds 3 Flows idempotently into FlowsJSONDB (never overwrites existing flows):
            - flow-tv-qsv    (transcode)       : Intel QSV HEVC 10-bit + lossless audio -> EAC3/AAC
            - flow-tv-anime  (transcode-anime) : CPU libx265 10-bit (pools=2) + lossless audio -> EAC3/AAC
            - flow-tv-4k     (transcode-4k)    : 4K HDR > 9 Mbps -> QSV 10-bit ~7 Mbps + lossless audio -> EAC3/AAC
-      4. Polls Sonarr every TAG_SYNC_INTERVAL_SEC (60s) and syncs one Tdarr library
-         per tagged show (untagged shows are never scanned or touched).
-      5. Polls Jellyfin /Sessions (+ Prometheus I/O fail-soft) every JELLYFIN_CHECK_INTERVAL_SEC (15s)
-         and automatically pauses all Tdarr nodes whenever Jellyfin has an active session,
+      5. Bidirectionally syncs transcode tags between Jellyfin Series tags and Sonarr tags
+         every TAG_SYNC_INTERVAL_SEC (30s) and manages one Tdarr library per tagged show
+         (untagged shows are never scanned or touched).
+      6. Polls Jellyfin /Sessions + Prometheus jellyfin-app RX+TX every JELLYFIN_CHECK_INTERVAL_SEC (15s)
+         and automatically pauses all Tdarr nodes whenever Jellyfin is active,
          resuming after IDLE_COOLDOWN_SEC (120s) of continuous idleness.
-      6. Serves /healthz and /status on :STATUS_PORT (8081).
+      7. Serves /healthz, /status, and POST /sync on :STATUS_PORT (8081).
     """
     from datetime import datetime, timezone
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -38,7 +41,6 @@ data:
 
     TDARR_URL = os.environ.get("TDARR_URL", "http://127.0.0.1:8265").rstrip("/")
     TDARR_NODE_CONFIG = os.environ.get("TDARR_NODE_CONFIG", "/tdarr-configs/Tdarr_Node_Config.json")
-    TDARR_NODE_NAME = os.environ.get("TDARR_NODE_NAME", "k3s-worker-2-internal")
 
     SONARR_URL = os.environ.get("SONARR_URL", "http://sonarr-svc.media.svc.cluster.local").rstrip("/")
     SONARR_API_KEY = os.environ.get("SONARR_API_KEY", "").strip()
@@ -50,7 +52,7 @@ data:
     JELLYFIN_IO_THRESHOLD_BPS = float(os.environ.get("JELLYFIN_IO_THRESHOLD_BPS", "262144"))
 
     IDLE_COOLDOWN_SEC = int(os.environ.get("IDLE_COOLDOWN_SEC", "120"))
-    TAG_SYNC_INTERVAL_SEC = int(os.environ.get("TAG_SYNC_INTERVAL_SEC", "60"))
+    TAG_SYNC_INTERVAL_SEC = int(os.environ.get("TAG_SYNC_INTERVAL_SEC", "30"))
     JELLYFIN_CHECK_INTERVAL_SEC = int(os.environ.get("JELLYFIN_CHECK_INTERVAL_SEC", "15"))
     STATUS_PORT = int(os.environ.get("STATUS_PORT", "8081"))
 
@@ -61,7 +63,9 @@ data:
         ("transcode", "flow-tv-qsv", "QSV HEVC"),
     ]
     DESIRED_TAGS = [t for t, _, _ in TAG_TO_PROFILE]
-    MANAGED_LIB_PREFIX = "sonarr-series-"
+    DESIRED_TAG_SET = set(DESIRED_TAGS)
+    PROFILE_BY_TAG = {t: (fid, lbl) for t, fid, lbl in TAG_TO_PROFILE}
+    MANAGED_LIB_PREFIXES = ("sonarr-series-", "jf-series-")
 
     TARGET_WORKER_LIMITS = {
         "healthcheckcpu": 1,
@@ -70,7 +74,16 @@ data:
         "transcodegpu": 1,
     }
 
+    TARGET_GLOBAL_SETTINGS = {
+        "autoPauseIfCacheFull": True,
+        "autoPauseIfCacheFullThreshold": 15,
+        "workerStallDetector": True,
+        "workerStallDetectorInterval": 600,
+        "processPriority": "low",
+    }
+
     stop_event = threading.Event()
+    sync_lock = threading.Lock()
     status_lock = threading.Lock()
     status_data = {
         "state": "starting",
@@ -79,8 +92,10 @@ data:
         "tdarr_version": None,
         "tdarr_nodes_paused": None,
         "tdarr_worker_limits": None,
+        "global_settings_ok": False,
         "flows_seeded": [],
         "sonarr_ok": False,
+        "jellyfin_series_count": 0,
         "synced_shows": [],
         "disabled_shows": [],
         "jellyfin_api_ok": False,
@@ -95,6 +110,9 @@ data:
         "last_error": None,
     }
     _last_prom_error = None
+    _sync_initialized = False
+    _prev_jf_tags = {}
+    _prev_sonarr_tags = {}
 
 
     def log(msg: str):
@@ -126,18 +144,40 @@ data:
             self.wfile.write(body)
 
         def do_GET(self):
-            if self.path == "/healthz":
+            path = self.path.split("?", 1)[0]
+            if path == "/healthz":
                 self._send_json(200, {"ok": True})
-            elif self.path == "/status":
+            elif path == "/status":
                 self._send_json(200, get_status())
             else:
                 self._send_json(404, {"error": "not found"})
+
+        def do_POST(self):
+            path = self.path.split("?", 1)[0]
+            try:
+                clen = int(self.headers.get("Content-Length", "0") or "0")
+                if clen > 0:
+                    self.rfile.read(min(clen, 65536))
+            except Exception:
+                pass
+            if path != "/sync":
+                self._send_json(404, {"ok": False, "error": "not found"})
+                return
+            try:
+                synced, disabled = sync_tagged_shows()
+                self._send_json(200, {
+                    "ok": True,
+                    "synced_shows": synced,
+                    "disabled_shows": disabled,
+                })
+            except Exception as exc:
+                self._send_json(500, {"ok": False, "error": str(exc)})
 
 
     def start_http_server():
         srv = ThreadingHTTPServer(("0.0.0.0", STATUS_PORT), StatusHandler)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
-        log(f"Status HTTP server listening on :{STATUS_PORT} (/healthz, /status)")
+        log(f"Status HTTP server listening on :{STATUS_PORT} (/healthz, /status, POST /sync)")
 
 
     def read_tdarr_api_key() -> str:
@@ -183,6 +223,21 @@ data:
             return json.loads(raw) if raw else None
 
 
+    def jellyfin_req(path: str, method: str = "GET", payload=None):
+        headers = {
+            "Authorization": f'MediaBrowser Token="{JELLYFIN_API_KEY}"',
+            "Accept": "application/json",
+        }
+        data = None
+        if payload is not None:
+            data = json.dumps(payload).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        req = urllib.request.Request(f"{JELLYFIN_URL}{path}", data=data, headers=headers, method=method)
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            raw = resp.read().decode("utf-8").strip()
+            return json.loads(raw) if raw else None
+
+
     def prom_scalar(expr: str) -> float:
         qs = urllib.parse.urlencode({"query": expr})
         url = f"{PROMETHEUS_URL}/api/v1/query?{qs}"
@@ -210,12 +265,7 @@ data:
             reasons.append("JELLYFIN_API_KEY not set")
         else:
             try:
-                req = urllib.request.Request(
-                    f"{JELLYFIN_URL}/Sessions",
-                    headers={"Authorization": f'MediaBrowser Token="{JELLYFIN_API_KEY}"', "Accept": "application/json"},
-                )
-                with urllib.request.urlopen(req, timeout=5) as resp:
-                    sessions = json.loads(resp.read().decode("utf-8"))
+                sessions = jellyfin_req("/Sessions") or []
                 playing = [s for s in sessions if s.get("NowPlayingItem")]
                 active_sessions = len(playing)
                 api_ok = True
@@ -286,16 +336,6 @@ data:
 
 
     def _append_audio_and_post_steps(p, nodes, edges, entry_edges, base_y):
-        """
-        Shared tail for all 3 flows:
-          1. Detect lossless audio (flac, truehd, dts, dca) -> convert via a9hd:
-               - 6/8ch -> eac3 640k
-               - 1/2ch -> aac 192k
-             (compressed audio & all subtitles are copied untouched).
-          2. Compare file size ratio (must be 10%-90% of original; >=10% smaller).
-          3. Require Review (Manual Accept in Tdarr Staging UI).
-          4. Replace Original File -> Notify Sonarr (RescanSeries) -> Jellyfin Library Refresh.
-        """
         jf_headers = json.dumps({
             "Authorization": f'MediaBrowser Token="{JELLYFIN_API_KEY}"',
             "Content-Type": "application/json",
@@ -349,7 +389,6 @@ data:
         for i, (src, handle) in enumerate(entry_edges):
             edges.append(_edge(f"{p}_ae{i}", src, handle, f"{p}_af"))
 
-        # Audio detection chain -> channel check or skip straight to size check
         edges.extend([
             _edge(f"{p}_e_af1", f"{p}_af", 1, f"{p}_ch6"),
             _edge(f"{p}_e_af2", f"{p}_af", 2, f"{p}_at"),
@@ -510,7 +549,6 @@ data:
             _edge(f"{p}_e10", f"{p}_ca", 1, f"{p}_ct"),
             _edge(f"{p}_e11", f"{p}_ct", 1, f"{p}_ex"),
         ]
-        # Non-4K or <=9 Mbps simply exits flow untouched
         _append_audio_and_post_steps(p, nodes, edges, [(f"{p}_ex", 1)], base_y=1210)
         return {
             "_id": "flow-tv-4k",
@@ -518,6 +556,24 @@ data:
             "flowPlugins": nodes,
             "flowEdges": edges,
         }
+
+
+    def ensure_global_settings():
+        rows = tdarr_req("/api/v2/cruddb", "POST", {
+            "data": {"collection": "SettingsGlobalJSONDB", "mode": "getAll"}
+        }) or []
+        cur = next((r for r in rows if r.get("_id") == "globalsettings"), None)
+        if cur is None:
+            log("Warning: globalsettings doc not found in SettingsGlobalJSONDB")
+            update_status(global_settings_ok=False)
+            return
+        updates = {k: v for k, v in TARGET_GLOBAL_SETTINGS.items() if cur.get(k) != v}
+        if updates:
+            tdarr_req("/api/v2/cruddb", "POST", {
+                "data": {"collection": "SettingsGlobalJSONDB", "mode": "update", "docID": "globalsettings", "obj": updates}
+            })
+            log(f"Updated Tdarr globalsettings: {updates}")
+        update_status(global_settings_ok=True)
 
 
     def ensure_flows():
@@ -547,7 +603,6 @@ data:
                 "data": {"nodeID": nid, "nodeUpdates": {"workerLimits": TARGET_WORKER_LIMITS}}
             })
             log(f"Set workerLimits on node {ninfo.get('nodeName', nid)} ({nid}): {TARGET_WORKER_LIMITS}")
-            cur = TARGET_WORKER_LIMITS
         update_status(tdarr_worker_limits=TARGET_WORKER_LIMITS)
 
 
@@ -577,122 +632,270 @@ data:
         return by_label
 
 
-    def sync_sonarr_tagged_shows():
-        if not SONARR_API_KEY:
-            update_status(sonarr_ok=False, last_error="SONARR_API_KEY not set")
+    def pick_priority_tag(tag_names) -> str | None:
+        lowered = {str(t).strip().lower() for t in (tag_names or [])}
+        for label, _, _ in TAG_TO_PROFILE:
+            if label in lowered:
+                return label
+        return None
+
+
+    def norm_path(p: str) -> str:
+        if not p:
+            return ""
+        return os.path.normpath(p)
+
+
+    def update_sonarr_series_tag(series_obj: dict, desired_tag: str | None, tag_ids: dict):
+        managed_ids = {tag_ids[l] for l in DESIRED_TAGS if l in tag_ids}
+        cur_tags = list(series_obj.get("tags") or [])
+        new_tags = [tid for tid in cur_tags if tid not in managed_ids]
+        if desired_tag and desired_tag in tag_ids:
+            new_tags.append(tag_ids[desired_tag])
+        if set(new_tags) == set(cur_tags):
             return
+        updated = dict(series_obj)
+        updated["tags"] = new_tags
+        sonarr_req(f"/api/v3/series/{series_obj['id']}", "PUT", updated)
+        log(f"Propagated Jellyfin tag -> Sonarr for '{series_obj.get('title')}': {desired_tag or 'off'}")
+
+
+    def update_jellyfin_series_tag(jf_item_id: str, title: str, desired_tag: str | None):
+        """Best-effort mirror of Sonarr tag onto Jellyfin Series item (fail-soft on 401/403/405)."""
         try:
-            tag_ids = ensure_sonarr_tags()
-            series_list = sonarr_req("/api/v3/series") or []
-            update_status(sonarr_ok=True)
+            users = jellyfin_req("/Users") or []
+            admin = next((u for u in users if (u.get("Policy") or {}).get("IsAdministrator")), users[0] if users else None)
+            if not admin:
+                return
+            full_item = jellyfin_req(f"/Users/{admin['Id']}/Items/{jf_item_id}")
+            if not isinstance(full_item, dict):
+                return
+            cur_tags = list(full_item.get("Tags") or [])
+            new_tags = [t for t in cur_tags if str(t).strip().lower() not in DESIRED_TAG_SET]
+            if desired_tag:
+                new_tags.append(desired_tag)
+            if [t.lower() for t in new_tags] == [t.lower() for t in cur_tags]:
+                return
+            full_item["Tags"] = new_tags
+            jellyfin_req(f"/Items/{jf_item_id}", "POST", full_item)
+            log(f"Propagated Sonarr tag -> Jellyfin for '{title}': {desired_tag or 'off'}")
         except Exception as exc:
-            log(f"Warning: Sonarr sync failed: {exc}")
-            update_status(sonarr_ok=False, last_error=f"Sonarr error: {exc}")
-            return
+            log(f"Warning: could not mirror tag to Jellyfin for '{title}' (still active in Tdarr/Sonarr): {exc}")
 
-        # Build desired map: lib_id -> (series_title, path, flow_id, profile_label)
-        desired = {}
-        for s in series_list:
-            stags = set(s.get("tags") or [])
-            chosen = None
-            for label, flow_id, profile_label in TAG_TO_PROFILE:
-                if tag_ids.get(label) in stags:
-                    chosen = (label, flow_id, profile_label)
-                    break
-            if not chosen:
-                continue
-            sid = s["id"]
-            lib_id = f"{MANAGED_LIB_PREFIX}{sid}"
-            desired[lib_id] = {
-                "title": s.get("title", f"Series {sid}"),
-                "folder": s.get("path", ""),
-                "tag": chosen[0],
-                "flowId": chosen[1],
-                "profile": chosen[2],
-            }
 
-        existing_libs = tdarr_req("/api/v2/cruddb", "POST", {
-            "data": {"collection": "LibrarySettingsJSONDB", "mode": "getAll"}
-        }) or []
-        by_id = {lib.get("_id"): lib for lib in existing_libs if isinstance(lib, dict)}
-
-        synced_summary = []
-        disabled_summary = []
-
-        for lib_id, spec in sorted(desired.items()):
-            folder = spec["folder"]
-            if not folder or not os.path.isdir(folder):
-                log(f"Warning: series folder missing for '{spec['title']}': {folder}")
-                continue
-            name = f"{spec['title']} [{spec['profile']}]"
-            existing = by_id.get(lib_id)
-            if existing is None:
-                doc = {
-                    "_id": lib_id,
-                    "name": name,
-                    "folder": folder,
-                    "cache": "/temp",
-                    "priority": 0,
-                    "processLibrary": True,
-                    "scanOnStart": True,
-                    "folderWatching": True,
-                    "useFsEvents": False,
-                    "scheduledScanFindNew": True,
-                    "flowId": spec["flowId"],
-                    "flowEnabled": True,
-                    "container": ".mkv",
-                    "containerFilter": "mkv,mp4,mov,m4v,mpg,mpeg,avi,flv,webm,wmv,ts",
-                    "autoAcceptTranscodes": False,
-                }
-                tdarr_req("/api/v2/cruddb", "POST", {
-                    "data": {"collection": "LibrarySettingsJSONDB", "mode": "insert", "docID": lib_id, "obj": doc}
-                })
-                log(f"Created Tdarr library {lib_id}: '{name}' -> {folder} (flow={spec['flowId']})")
-                try:
-                    tdarr_req("/api/v2/scan-files", "POST", {
-                        "data": {"scanConfig": {"dbID": lib_id, "arrayOrPath": [folder], "mode": "scanFindNew"}}
-                    })
-                except Exception as exc:
-                    log(f"Warning: scan-files trigger failed for {lib_id}: {exc}")
+    def sync_tagged_shows():
+        """Bidirectionally sync Jellyfin Series tags <-> Sonarr tags -> Tdarr per-show libraries."""
+        global _sync_initialized, _prev_jf_tags, _prev_sonarr_tags
+        with sync_lock:
+            sonarr_by_path = {}
+            tag_ids = {}
+            sonarr_ok = False
+            if not SONARR_API_KEY:
+                update_status(sonarr_ok=False, last_error="SONARR_API_KEY not set")
             else:
-                updates = {}
-                if existing.get("name") != name:
-                    updates["name"] = name
-                if existing.get("folder") != folder:
-                    updates["folder"] = folder
-                if existing.get("flowId") != spec["flowId"]:
-                    updates["flowId"] = spec["flowId"]
-                if not existing.get("flowEnabled", False):
-                    updates["flowEnabled"] = True
-                if not existing.get("processLibrary", False):
-                    updates["processLibrary"] = True
-                if updates:
-                    tdarr_req("/api/v2/cruddb", "POST", {
-                        "data": {"collection": "LibrarySettingsJSONDB", "mode": "update", "docID": lib_id, "obj": updates}
-                    })
-                    log(f"Updated Tdarr library {lib_id}: {updates}")
-                    if "processLibrary" in updates or "folder" in updates:
-                        try:
-                            tdarr_req("/api/v2/scan-files", "POST", {
-                                "data": {"scanConfig": {"dbID": lib_id, "arrayOrPath": [folder], "mode": "scanFindNew"}}
-                            })
-                        except Exception as exc:
-                            log(f"Warning: scan-files trigger failed for {lib_id}: {exc}")
-            synced_summary.append({"series": spec["title"], "tag": spec["tag"], "flowId": spec["flowId"], "folder": folder})
+                try:
+                    tag_ids = ensure_sonarr_tags()
+                    id_to_label = {v: k for k, v in tag_ids.items() if k in DESIRED_TAG_SET}
+                    for s in (sonarr_req("/api/v3/series") or []):
+                        np = norm_path(s.get("path", ""))
+                        if not np:
+                            continue
+                        s_labels = [id_to_label[tid] for tid in (s.get("tags") or []) if tid in id_to_label]
+                        sonarr_by_path[np] = {
+                            "obj": s,
+                            "id": s["id"],
+                            "title": s.get("title", f"Series {s['id']}"),
+                            "path": np,
+                            "tag": pick_priority_tag(s_labels),
+                        }
+                    sonarr_ok = True
+                    update_status(sonarr_ok=True)
+                except Exception as exc:
+                    log(f"Warning: Sonarr sync failed: {exc}")
+                    update_status(sonarr_ok=False, last_error=f"Sonarr error: {exc}")
 
-        # Non-destructively disable managed libraries whose Sonarr tag was removed
-        for lib_id, lib in by_id.items():
-            if not isinstance(lib_id, str) or not lib_id.startswith(MANAGED_LIB_PREFIX):
-                continue
-            if lib_id not in desired:
-                if lib.get("processLibrary", False):
-                    tdarr_req("/api/v2/cruddb", "POST", {
-                        "data": {"collection": "LibrarySettingsJSONDB", "mode": "update", "docID": lib_id, "obj": {"processLibrary": False}}
-                    })
-                    log(f"Disabled untagged Tdarr library {lib_id} ({lib.get('name')})")
-                disabled_summary.append(lib.get("name", lib_id))
+            jf_by_path = {}
+            jf_ok = False
+            if JELLYFIN_API_KEY:
+                try:
+                    resp = jellyfin_req("/Items?IncludeItemTypes=Series&Recursive=true&Fields=Tags,Path,ProviderIds") or {}
+                    for it in (resp.get("Items") or []):
+                        np = norm_path(it.get("Path", ""))
+                        if not np:
+                            continue
+                        jf_by_path[np] = {
+                            "id": it["Id"],
+                            "title": it.get("Name", np),
+                            "path": np,
+                            "tag": pick_priority_tag(it.get("Tags") or []),
+                        }
+                    jf_ok = True
+                    update_status(jellyfin_series_count=len(jf_by_path))
+                except Exception as exc:
+                    log(f"Warning: Jellyfin series fetch failed: {exc}")
 
-        update_status(synced_shows=synced_summary, disabled_shows=disabled_summary)
+            if not sonarr_ok and not jf_ok:
+                return [], []
+
+            all_paths = sorted(set(sonarr_by_path.keys()) | set(jf_by_path.keys()))
+            desired = {}
+            next_jf = {}
+            next_sonarr = {}
+
+            for np in all_paths:
+                se = sonarr_by_path.get(np)
+                je = jf_by_path.get(np)
+                jf_tag = je["tag"] if je else None
+                so_tag = se["tag"] if se else None
+                resolved_tag = None
+
+                if not _sync_initialized:
+                    # First poll: prefer Jellyfin tag if set, else Sonarr tag
+                    if jf_ok and so_tag != jf_tag and se and je:
+                        if jf_tag is not None:
+                            resolved_tag = jf_tag
+                            try:
+                                update_sonarr_series_tag(se["obj"], jf_tag, tag_ids)
+                                so_tag = jf_tag
+                            except Exception as exc:
+                                log(f"Warning: Sonarr tag update failed for '{se['title']}': {exc}")
+                        else:
+                            resolved_tag = so_tag
+                            update_jellyfin_series_tag(je["id"], je["title"], so_tag)
+                            jf_tag = so_tag
+                    else:
+                        resolved_tag = jf_tag if jf_tag is not None else so_tag
+                else:
+                    jf_changed = jf_ok and je is not None and (jf_tag != _prev_jf_tags.get(np))
+                    so_changed = sonarr_ok and se is not None and (so_tag != _prev_sonarr_tags.get(np))
+
+                    if jf_changed:
+                        resolved_tag = jf_tag
+                        if se and sonarr_ok and so_tag != jf_tag:
+                            try:
+                                update_sonarr_series_tag(se["obj"], jf_tag, tag_ids)
+                                so_tag = jf_tag
+                            except Exception as exc:
+                                log(f"Warning: Sonarr tag update failed for '{se['title']}': {exc}")
+                    elif so_changed:
+                        resolved_tag = so_tag
+                        if je and jf_ok and jf_tag != so_tag:
+                            update_jellyfin_series_tag(je["id"], je["title"], so_tag)
+                            jf_tag = so_tag
+                    else:
+                        resolved_tag = so_tag if so_tag is not None else jf_tag
+
+                if je is not None:
+                    next_jf[np] = jf_tag
+                if se is not None:
+                    next_sonarr[np] = so_tag
+
+                if not resolved_tag:
+                    continue
+                flow_id, profile_label = PROFILE_BY_TAG[resolved_tag]
+                if se is not None:
+                    lib_id = f"sonarr-series-{se['id']}"
+                    title = se["title"]
+                else:
+                    lib_id = f"jf-series-{je['id']}"
+                    title = je["title"]
+                desired[lib_id] = {
+                    "title": title,
+                    "folder": np,
+                    "tag": resolved_tag,
+                    "flowId": flow_id,
+                    "profile": profile_label,
+                }
+
+            if jf_ok:
+                _prev_jf_tags = next_jf
+            if sonarr_ok:
+                _prev_sonarr_tags = next_sonarr
+            _sync_initialized = True
+
+            existing_libs = tdarr_req("/api/v2/cruddb", "POST", {
+                "data": {"collection": "LibrarySettingsJSONDB", "mode": "getAll"}
+            }) or []
+            by_id = {lib.get("_id"): lib for lib in existing_libs if isinstance(lib, dict)}
+
+            synced_summary = []
+            disabled_summary = []
+
+            for lib_id, spec in sorted(desired.items()):
+                folder = spec["folder"]
+                if not folder or not os.path.isdir(folder):
+                    log(f"Warning: series folder missing for '{spec['title']}': {folder}")
+                    continue
+                name = f"{spec['title']} [{spec['profile']}]"
+                existing = by_id.get(lib_id)
+                if existing is None:
+                    doc = {
+                        "_id": lib_id,
+                        "name": name,
+                        "folder": folder,
+                        "cache": "/temp",
+                        "priority": 0,
+                        "processLibrary": True,
+                        "scanOnStart": True,
+                        "folderWatching": True,
+                        "useFsEvents": False,
+                        "scheduledScanFindNew": True,
+                        "flowId": spec["flowId"],
+                        "flowEnabled": True,
+                        "container": ".mkv",
+                        "containerFilter": "mkv,mp4,mov,m4v,mpg,mpeg,avi,flv,webm,wmv,ts",
+                        "autoAcceptTranscodes": False,
+                    }
+                    tdarr_req("/api/v2/cruddb", "POST", {
+                        "data": {"collection": "LibrarySettingsJSONDB", "mode": "insert", "docID": lib_id, "obj": doc}
+                    })
+                    log(f"Created Tdarr library {lib_id}: '{name}' -> {folder} (flow={spec['flowId']})")
+                    try:
+                        tdarr_req("/api/v2/scan-files", "POST", {
+                            "data": {"scanConfig": {"dbID": lib_id, "arrayOrPath": [folder], "mode": "scanFindNew"}}
+                        })
+                    except Exception as exc:
+                        log(f"Warning: scan-files trigger failed for {lib_id}: {exc}")
+                else:
+                    updates = {}
+                    if existing.get("name") != name:
+                        updates["name"] = name
+                    if existing.get("folder") != folder:
+                        updates["folder"] = folder
+                    if existing.get("flowId") != spec["flowId"]:
+                        updates["flowId"] = spec["flowId"]
+                    if not existing.get("flowEnabled", False):
+                        updates["flowEnabled"] = True
+                    if not existing.get("processLibrary", False):
+                        updates["processLibrary"] = True
+                    if updates:
+                        tdarr_req("/api/v2/cruddb", "POST", {
+                            "data": {"collection": "LibrarySettingsJSONDB", "mode": "update", "docID": lib_id, "obj": updates}
+                        })
+                        log(f"Updated Tdarr library {lib_id}: {updates}")
+                        if "processLibrary" in updates or "folder" in updates:
+                            try:
+                                tdarr_req("/api/v2/scan-files", "POST", {
+                                    "data": {"scanConfig": {"dbID": lib_id, "arrayOrPath": [folder], "mode": "scanFindNew"}}
+                                })
+                            except Exception as exc:
+                                log(f"Warning: scan-files trigger failed for {lib_id}: {exc}")
+                synced_summary.append({"series": spec["title"], "tag": spec["tag"], "flowId": spec["flowId"], "folder": folder})
+
+            # Non-destructively disable managed libraries whose tag was removed
+            for lib_id, lib in by_id.items():
+                if not isinstance(lib_id, str) or not lib_id.startswith(MANAGED_LIB_PREFIXES):
+                    continue
+                if lib_id not in desired:
+                    if lib.get("processLibrary", False):
+                        tdarr_req("/api/v2/cruddb", "POST", {
+                            "data": {"collection": "LibrarySettingsJSONDB", "mode": "update", "docID": lib_id, "obj": {"processLibrary": False}}
+                        })
+                        log(f"Disabled untagged Tdarr library {lib_id} ({lib.get('name')})")
+                    disabled_summary.append(lib.get("name", lib_id))
+
+            update_status(synced_shows=synced_summary, disabled_shows=disabled_summary)
+            return synced_summary, disabled_summary
 
 
     def main():
@@ -700,7 +903,6 @@ data:
         signal.signal(signal.SIGINT, lambda *_: stop_event.set())
         start_http_server()
 
-        # Wait for Tdarr API & internal node registration
         log(f"Waiting for Tdarr at {TDARR_URL} ...")
         while not stop_event.is_set():
             try:
@@ -717,9 +919,9 @@ data:
         if stop_event.is_set():
             return
 
-        # Bootstrap worker limits & flows
         while not stop_event.is_set():
             try:
+                ensure_global_settings()
                 nodes = tdarr_req("/api/v2/get-nodes") or {}
                 ensure_node_worker_limits(nodes)
                 ensure_flows()
@@ -736,7 +938,6 @@ data:
         while not stop_event.is_set():
             now = time.monotonic()
 
-            # 1. Jellyfin playback idle gate
             is_idle, reason = check_jellyfin_idle()
             if is_idle:
                 if idle_since is None:
@@ -764,10 +965,9 @@ data:
                 log(f"Warning: Tdarr node check failed: {exc}")
                 update_status(tdarr_ok=False, last_error=f"Tdarr error: {exc}")
 
-            # 2. Sonarr tag -> per-show library sync
             if now - last_tag_sync >= TAG_SYNC_INTERVAL_SEC:
                 try:
-                    sync_sonarr_tagged_shows()
+                    sync_tagged_shows()
                 except Exception as exc:
                     log(f"Warning: tag sync loop failed: {exc}")
                     update_status(last_error=f"Tag sync error: {exc}")
