@@ -248,9 +248,8 @@
   }
 
   function saveUpdatedItem(api, itemId, item) {
-    if (typeof api.updateItem === "function") {
-      return Promise.resolve(api.updateItem(itemId, item));
-    }
+    // ApiClient.prototype.updateItem(item) takes 1 argument in Jellyfin Web 13.0;
+    // POST directly to Items/{itemId} so both legacy and SDK clients work reliably.
     return Promise.resolve(
       api.ajax({
         type: "POST",
