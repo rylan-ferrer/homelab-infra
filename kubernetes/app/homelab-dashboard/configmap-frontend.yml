@@ -1671,6 +1671,240 @@ data:
           `;
         }
 
+        function renderTdarrPanel(compact) {
+          const td = clusterState.tdarr || {};
+          const reachable = Boolean(td.reachable);
+          const workers = Array.isArray(td.active_workers) ? td.active_workers : [];
+          const queued = Array.isArray(td.queued_items) ? td.queued_items : [];
+          const staged = Array.isArray(td.staged_items) ? td.staged_items : [];
+          const shows = Array.isArray(td.synced_shows) ? td.synced_shows : [];
+          const stats = td.stats || {};
+          const totalQueued = Math.max(queued.length, Number(stats.queued_count || 0));
+          const tdarrUrl = td.tdarr_url || "http://tdarr.internal";
+
+          if (compact) {
+            if (!reachable || (workers.length === 0 && totalQueued === 0 && staged.length === 0)) {
+              return "";
+            }
+            let badgeClass = "online";
+            let badgeText = "Transcoding";
+            if (workers.length > 0) {
+              const first = workers[0];
+              badgeText = `Transcoding ${first.percentage ?? 0}%`;
+            } else if (staged.length > 0) {
+              badgeClass = "pve";
+              badgeText = `${staged.length} Awaiting Review`;
+            } else if (td.state === "paused_jellyfin") {
+              badgeClass = "pve";
+              badgeText = "Paused · Jellyfin";
+            } else if (td.state === "waiting_cooldown") {
+              badgeClass = "pve";
+              badgeText = `Cooldown ${td.idle_seconds ?? 0}s / ${td.idle_cooldown_sec ?? 120}s`;
+            } else {
+              badgeClass = "standby";
+              badgeText = `${totalQueued} Queued`;
+            }
+            const firstW = workers[0];
+            const summaryText = firstW
+              ? `${escapeHtml(firstW.basename || firstW.file || "job")} (${escapeHtml(firstW.workerType || "worker")})`
+              : staged.length > 0
+                ? `${staged.length} staged file${staged.length === 1 ? "" : "s"} awaiting Manual Accept`
+                : `${totalQueued} file${totalQueued === 1 ? "" : "s"} queued across ${shows.length} tagged show${shows.length === 1 ? "" : "s"}`;
+            const pct = firstW && firstW.percentage != null ? Math.min(100, Math.max(1, firstW.percentage)) : 0;
+            return `
+              <div class="summary-banner" data-goto-tab="storage" style="cursor:pointer;margin-bottom:0.25rem;" title="Click to view full transcoding queue in Storage">
+                <div class="banner-top">
+                  <div class="banner-title">
+                    <span>Tdarr Transcoding Queue</span>
+                    <span class="badge ${badgeClass}"><span class="badge-dot"></span>${escapeHtml(badgeText)}</span>
+                  </div>
+                  <div class="banner-metrics">
+                    <span>${summaryText}</span>
+                    <span class="chip">View Queue →</span>
+                  </div>
+                </div>
+                ${firstW ? `<div class="progress-track"><div class="progress-fill" style="width:${pct}%;background:var(--amber);"></div></div>` : ""}
+              </div>
+            `;
+          }
+
+          let badgeClass = "standby";
+          let badgeText = "Unknown";
+          if (!reachable) {
+            badgeClass = "degraded";
+            badgeText = "Unreachable";
+          } else if (workers.length > 0 || td.state === "transcoding") {
+            badgeClass = "online";
+            badgeText = `Transcoding (${workers.length})`;
+          } else if (td.state === "waiting_cooldown") {
+            badgeClass = "pve";
+            badgeText = `Cooldown ${td.idle_seconds ?? 0}s / ${td.idle_cooldown_sec ?? 120}s`;
+          } else if (td.state === "paused_jellyfin") {
+            badgeClass = "pve";
+            badgeText = "Paused · Jellyfin Active";
+          } else if (td.state === "idle_ready") {
+            badgeClass = "online";
+            badgeText = "Idle · Ready";
+          } else {
+            badgeText = td.state || "Idle";
+          }
+
+          const limits = td.tdarr_worker_limits || {};
+          const slotText = `${limits.transcodegpu ?? 1} GPU · ${limits.transcodecpu ?? 1} CPU`;
+          const jfPill = reachable
+            ? (td.jellyfin_idle
+                ? `<span class="badge online"><span class="badge-dot"></span>Jellyfin Idle · ${td.jellyfin_active_sessions ?? 0} sessions</span>`
+                : `<span class="badge pve"><span class="badge-dot"></span>Jellyfin Busy${td.busy_reason ? `: ${escapeHtml(td.busy_reason)}` : ""}</span>`)
+            : "";
+          const savedGb = Number(stats.space_saved_gb || 0);
+          const savedChip = savedGb > 0 ? `<span class="chip" style="color:var(--emerald);border-color:rgba(16,185,129,0.45);">${savedGb} GiB saved</span>` : "";
+          const showsChip = `<span class="chip">${shows.length} tagged show${shows.length === 1 ? "" : "s"}</span>`;
+          const syncBtnHtml = `<button type="button" class="btn-secondary" data-trigger-tdarr-sync ${reachable ? "" : "disabled"} style="height:26px;padding:0 0.65rem;font-size:0.72rem;${reachable ? "border-color:rgba(245,158,11,0.55);color:var(--amber);" : "opacity:0.45;cursor:not-allowed;"}" title="Sync Jellyfin/Sonarr tags and scan active Tdarr libraries">Sync &amp; Scan</button>`;
+          const openUiBtn = `<a class="btn-secondary" href="${escapeHtml(tdarrUrl)}" target="_blank" rel="noopener noreferrer" style="height:26px;padding:0 0.65rem;font-size:0.72rem;display:inline-flex;align-items:center;gap:0.25rem;text-decoration:none;">tdarr.internal ↗</a>`;
+
+          let bodyHtml = "";
+          if (!reachable) {
+            bodyHtml = `<div style="font-size:0.78rem;color:var(--rose);">Unable to reach tdarr-controller status API${td.error ? `: ${escapeHtml(td.error)}` : ""}.</div>`;
+          } else {
+            for (const w of workers) {
+              const pct = w.percentage != null ? Math.min(100, Math.max(0.8, Number(w.percentage))) : 0;
+              const metaParts = [];
+              if (w.fps != null) metaParts.push(`${w.fps} fps`);
+              if (w.eta) metaParts.push(`ETA ${w.eta}`);
+              if (w.step) metaParts.push(w.step);
+              bodyHtml += `
+                <div style="display:flex;flex-direction:column;gap:0.3rem;padding:0.65rem 0.8rem;border-radius:8px;background:var(--rail);border:1px solid rgba(245,158,11,0.3);">
+                  <div class="metric-head">
+                    <span style="color:var(--text);font-weight:600;">
+                      <span class="chip" style="margin-right:0.35rem;color:var(--amber);border-color:rgba(245,158,11,0.45);">${escapeHtml(String(w.workerType || "worker").toUpperCase())}</span>
+                      ${escapeHtml(w.basename || w.file || "Active Job")}
+                    </span>
+                    <span class="metric-val">${pct.toFixed(1)}%${metaParts.length ? ` · ${escapeHtml(metaParts.join(" · "))}` : ""}</span>
+                  </div>
+                  <div class="progress-track">
+                    <div class="progress-fill" style="width:${pct}%;background:var(--amber);"></div>
+                  </div>
+                </div>
+              `;
+            }
+
+            if (td.state === "waiting_cooldown" && totalQueued > 0 && (td.idle_cooldown_sec || 0) > 0) {
+              const cdElapsed = td.idle_seconds ?? 0;
+              const cdTotal = td.idle_cooldown_sec ?? 120;
+              const cdPct = Math.min(100, Math.max(1, (cdElapsed / cdTotal) * 100));
+              bodyHtml += `
+                <div class="metric-row">
+                  <div class="metric-head">
+                    <span class="metric-label">Idle cooldown before Tdarr resumes workers</span>
+                    <span class="metric-val">${cdElapsed}s / ${cdTotal}s</span>
+                  </div>
+                  <div class="progress-track">
+                    <div class="progress-fill" style="width:${cdPct}%;background:var(--amber);"></div>
+                  </div>
+                </div>
+              `;
+            }
+
+            if (staged.length > 0) {
+              const stagedRows = staged.slice(0, 10).map((s) => {
+                const szText = s.old_size_mb > 0 && s.new_size_mb > 0
+                  ? `${s.old_size_mb} → ${s.new_size_mb} MB (-${s.saved_pct}%)`
+                  : "Review in Tdarr UI";
+                return `<div style="display:flex;justify-content:space-between;gap:0.75rem;font-size:0.74rem;padding:0.2rem 0;">
+                  <span class="mono" style="color:var(--text);word-break:break-word;">${escapeHtml(s.basename || s.file)}</span>
+                  <span class="mono" style="color:var(--emerald);white-space:nowrap;">${escapeHtml(szText)}</span>
+                </div>`;
+              }).join("");
+              bodyHtml += `
+                <div style="padding:0.65rem 0.8rem;border-radius:8px;background:rgba(245,158,11,0.08);border:1px solid rgba(245,158,11,0.35);display:flex;flex-direction:column;gap:0.25rem;">
+                  <div style="font-size:0.75rem;font-weight:600;color:var(--amber);">Staging · ${staged.length} file${staged.length === 1 ? "" : "s"} awaiting Manual Accept in tdarr.internal</div>
+                  ${stagedRows}
+                </div>
+              `;
+            }
+
+            if (queued.length > 0) {
+              const rowsHtml = queued.map((item, idx) => {
+                const codecRes = [item.codec ? item.codec.toUpperCase() : "", item.resolution || ""].filter(Boolean).join(" · ") || "—";
+                const sizeText = item.size_mb > 0 ? (item.size_mb >= 1024 ? `${(item.size_mb / 1024).toFixed(2)} GiB` : `${Math.round(item.size_mb)} MiB`) : "—";
+                const rowStatus = td.state === "paused_jellyfin"
+                  ? "Paused (Jellyfin)"
+                  : td.state === "waiting_cooldown"
+                    ? "Cooldown"
+                    : "Queued";
+                const rowBadge = td.state === "paused_jellyfin" || td.state === "waiting_cooldown" ? "pve" : "standby";
+                return `
+                  <tr>
+                    <td class="mono">${idx + 1}</td>
+                    <td><span class="chip">${escapeHtml(item.library || "—")}</span></td>
+                    <td style="color:var(--text);white-space:normal;word-break:break-word;">${escapeHtml(item.basename || item.file)}</td>
+                    <td class="mono">${escapeHtml(codecRes)}</td>
+                    <td class="mono">${escapeHtml(sizeText)}</td>
+                    <td><span class="badge ${rowBadge}"><span class="badge-dot"></span>${escapeHtml(rowStatus)}</span></td>
+                  </tr>
+                `;
+              }).join("");
+              const extraNote = totalQueued > queued.length
+                ? `<div style="font-size:0.72rem;color:var(--text-muted);text-align:right;margin-top:0.25rem;">Showing first ${queued.length} of ${totalQueued} queued files</div>`
+                : "";
+              bodyHtml += `
+                <div class="table-wrap">
+                  <table class="data-table">
+                    <thead>
+                      <tr>
+                        <th>#</th>
+                        <th>Show</th>
+                        <th>File</th>
+                        <th>Codec / Res</th>
+                        <th>Size</th>
+                        <th>Status</th>
+                      </tr>
+                    </thead>
+                    <tbody>${rowsHtml}</tbody>
+                  </table>
+                </div>
+                ${extraNote}
+              `;
+            } else if (workers.length === 0 && staged.length === 0) {
+              const emptyMsg = shows.length > 0
+                ? `Transcoding queue empty — ${shows.length} tagged show${shows.length === 1 ? "" : "s"} scanned. Click Sync & Scan to check for new files.`
+                : "No shows tagged for transcoding yet. Toggle Auto-Transcode on any TV show in Jellyfin Web or tag it in Sonarr.";
+              bodyHtml += `<div style="font-size:0.78rem;color:var(--text-muted);padding:0.2rem 0;">${escapeHtml(emptyMsg)}</div>`;
+            }
+          }
+
+          let footerHtml = "";
+          if (reachable) {
+            const showChips = shows.map((s) => `<span class="chip">${escapeHtml(s.series)} · ${escapeHtml(s.tag)}</span>`).join(" ");
+            const countsText = `Scanned ${stats.total_files ?? 0} · Completed ${stats.completed_count ?? 0} · Errored ${stats.errored_count ?? 0}`;
+            footerHtml = `<div style="font-size:0.72rem;color:var(--text-muted);padding-top:0.45rem;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;">
+              <span style="display:flex;gap:0.35rem;flex-wrap:wrap;align-items:center;">${showChips || "No tagged shows"}</span>
+              <span class="mono">${escapeHtml(countsText)}</span>
+            </div>`;
+          }
+
+          return `
+            <div class="summary-banner" style="display:flex;flex-direction:column;gap:0.75rem;">
+              <div class="banner-top">
+                <div class="banner-title">
+                  <span>Tdarr Transcoding Queue</span>
+                  <span class="badge ${badgeClass}"><span class="badge-dot"></span>${escapeHtml(badgeText)}</span>
+                </div>
+                <div class="banner-metrics">
+                  ${jfPill}
+                  <span class="chip">${escapeHtml(slotText)}</span>
+                  ${showsChip}
+                  ${savedChip}
+                  ${syncBtnHtml}
+                  ${openUiBtn}
+                </div>
+              </div>
+              ${bodyHtml}
+              ${footerHtml}
+            </div>
+          `;
+        }
+
         function renderServiceTab(isInternal) {
           const vp = document.getElementById("tabViewport");
           const filtered = (clusterState.services || []).filter(
@@ -1687,7 +1921,7 @@ data:
             : [];
           const mainList = filtered.filter((s) => !pinnedList.includes(s));
 
-          let html = isInternal ? "" : renderMediaMoverPanel(true);
+          let html = isInternal ? "" : renderMediaMoverPanel(true) + renderTdarrPanel(true);
           if (pinnedList.length) {
             html += `<div class="section-divider">Pinned (${pinnedList.length})</div>
               <div class="cards-grid">${pinnedList.map(renderServiceCard).join("")}</div>`;
@@ -1879,7 +2113,7 @@ data:
             ? clusterState.nfsPools
             : (clusterState.nfsPool ? [clusterState.nfsPool] : []);
 
-          let bannerHtml = renderMediaMoverPanel(false);
+          let bannerHtml = renderMediaMoverPanel(false) + renderTdarrPanel(false);
           for (const pool of pools) {
             const pct = Math.min(100, Math.max(0, pool.usedPercent || 0));
             const title = pool.label || "Shared NFS Storage Pool";
@@ -1966,6 +2200,29 @@ data:
                 }
               } catch (err) {
                 showToast(`Request failed: ${err.message}`);
+                btn.disabled = false;
+                btn.textContent = prevText;
+              }
+            });
+          });
+          container.querySelectorAll("[data-trigger-tdarr-sync]").forEach((btn) => {
+            btn.addEventListener("click", async () => {
+              if (btn.disabled) return;
+              const prevText = btn.textContent;
+              btn.disabled = true;
+              btn.textContent = "Scanning…";
+              try {
+                const res = await fetch("/api/tdarr/sync", { method: "POST" });
+                const data = await res.json().catch(() => ({}));
+                if (res.ok) {
+                  showToast(data.message || "Tdarr sync & scan started");
+                  await fetchCluster(true);
+                } else {
+                  showToast(data.error || `Sync failed (HTTP ${res.status})`);
+                }
+              } catch (err) {
+                showToast(`Request failed: ${err.message}`);
+              } finally {
                 btn.disabled = false;
                 btn.textContent = prevText;
               }

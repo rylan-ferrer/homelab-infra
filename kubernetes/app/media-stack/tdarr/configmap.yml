@@ -106,6 +106,11 @@ data:
         "jellyfin_tx_bps": None,
         "idle_seconds": 0,
         "idle_cooldown_sec": IDLE_COOLDOWN_SEC,
+        "tdarr_url": "http://tdarr.internal",
+        "active_workers": [],
+        "queued_items": [],
+        "staged_items": [],
+        "stats": {},
         "busy_reason": None,
         "last_error": None,
     }
@@ -160,11 +165,35 @@ data:
                     self.rfile.read(min(clen, 65536))
             except Exception:
                 pass
+            if path == "/scan":
+                try:
+                    synced, disabled = sync_tagged_shows()
+                    scanned = scan_active_libraries()
+                    try:
+                        nodes = tdarr_req("/api/v2/get-nodes") or {}
+                        collect_tdarr_queue_snapshot(nodes)
+                    except Exception:
+                        pass
+                    self._send_json(200, {
+                        "ok": True,
+                        "message": f"Synced {len(synced)} tagged show(s) and triggered {len(scanned)} scan(s)",
+                        "scanned": scanned,
+                        "synced_shows": synced,
+                        "disabled_shows": disabled,
+                    })
+                except Exception as exc:
+                    self._send_json(500, {"ok": False, "error": str(exc)})
+                return
             if path != "/sync":
                 self._send_json(404, {"ok": False, "error": "not found"})
                 return
             try:
                 synced, disabled = sync_tagged_shows()
+                try:
+                    nodes = tdarr_req("/api/v2/get-nodes") or {}
+                    collect_tdarr_queue_snapshot(nodes)
+                except Exception:
+                    pass
                 self._send_json(200, {
                     "ok": True,
                     "synced_shows": synced,
@@ -177,7 +206,7 @@ data:
     def start_http_server():
         srv = ThreadingHTTPServer(("0.0.0.0", STATUS_PORT), StatusHandler)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
-        log(f"Status HTTP server listening on :{STATUS_PORT} (/healthz, /status, POST /sync)")
+        log(f"Status HTTP server listening on :{STATUS_PORT} (/healthz, /status, POST /sync, POST /scan)")
 
 
     def read_tdarr_api_key() -> str:
@@ -844,6 +873,12 @@ data:
                         "flowEnabled": True,
                         "container": ".mkv",
                         "containerFilter": "mkv,mp4,mov,m4v,mpg,mpeg,avi,flv,webm,wmv,ts",
+                        "foldersToIgnore": "",
+                        "scanTypes": {
+                            "exifToolScan": True,
+                            "mediaInfoScan": True,
+                            "closedCaptionScan": False,
+                        },
                         "autoAcceptTranscodes": False,
                     }
                     tdarr_req("/api/v2/cruddb", "POST", {
@@ -852,7 +887,7 @@ data:
                     log(f"Created Tdarr library {lib_id}: '{name}' -> {folder} (flow={spec['flowId']})")
                     try:
                         tdarr_req("/api/v2/scan-files", "POST", {
-                            "data": {"scanConfig": {"dbID": lib_id, "arrayOrPath": [folder], "mode": "scanFindNew"}}
+                            "data": {"scanConfig": {"dbID": lib_id, "arrayOrPath": folder, "mode": "scanFindNew"}}
                         })
                     except Exception as exc:
                         log(f"Warning: scan-files trigger failed for {lib_id}: {exc}")
@@ -876,11 +911,11 @@ data:
                         if "processLibrary" in updates or "folder" in updates:
                             try:
                                 tdarr_req("/api/v2/scan-files", "POST", {
-                                    "data": {"scanConfig": {"dbID": lib_id, "arrayOrPath": [folder], "mode": "scanFindNew"}}
+                                    "data": {"scanConfig": {"dbID": lib_id, "arrayOrPath": folder, "mode": "scanFindNew"}}
                                 })
                             except Exception as exc:
                                 log(f"Warning: scan-files trigger failed for {lib_id}: {exc}")
-                synced_summary.append({"series": spec["title"], "tag": spec["tag"], "flowId": spec["flowId"], "folder": folder})
+                synced_summary.append({"series": spec["title"], "tag": spec["tag"], "flowId": spec["flowId"], "folder": folder, "libraryId": lib_id})
 
             # Non-destructively disable managed libraries whose tag was removed
             for lib_id, lib in by_id.items():
@@ -896,6 +931,155 @@ data:
 
             update_status(synced_shows=synced_summary, disabled_shows=disabled_summary)
             return synced_summary, disabled_summary
+
+
+    def scan_active_libraries() -> list:
+        scanned = []
+        libs = tdarr_req("/api/v2/cruddb", "POST", {
+            "data": {"collection": "LibrarySettingsJSONDB", "mode": "getAll"}
+        }) or []
+        for lib in libs:
+            if not isinstance(lib, dict):
+                continue
+            lid = lib.get("_id", "")
+            folder = lib.get("folder", "")
+            if not lid.startswith(MANAGED_LIB_PREFIXES) or not lib.get("processLibrary", False):
+                continue
+            if not folder or not os.path.isdir(folder):
+                continue
+            try:
+                tdarr_req("/api/v2/scan-files", "POST", {
+                    "data": {"scanConfig": {"dbID": lid, "arrayOrPath": folder, "mode": "scanFindNew"}}
+                })
+                scanned.append(lib.get("name", lid))
+                log(f"Triggered scanFindNew on {lid} ({folder})")
+            except Exception as exc:
+                log(f"Warning: scan-files trigger failed for {lid}: {exc}")
+        return scanned
+
+
+    def _safe_float(val, default=0.0) -> float:
+        try:
+            return float(val)
+        except Exception:
+            return default
+
+
+    def collect_tdarr_queue_snapshot(nodes: dict) -> list:
+        active_workers = []
+        for nid, ninfo in (nodes or {}).items():
+            node_name = ninfo.get("nodeName", nid)
+            workers = ninfo.get("workers") or {}
+            if not isinstance(workers, dict):
+                continue
+            for wid, w in workers.items():
+                if not isinstance(w, dict):
+                    continue
+                fpath = str(w.get("file") or w.get("originalfile") or "")
+                pct = _safe_float(w.get("percentage"), 0.0)
+                active_workers.append({
+                    "id": str(wid),
+                    "node": node_name,
+                    "workerType": str(w.get("workerType") or ""),
+                    "file": fpath,
+                    "basename": os.path.basename(fpath) if fpath else str(w.get("job", {}).get("type", "job")),
+                    "percentage": round(pct, 1),
+                    "eta": str(w.get("ETA") or w.get("eta") or ""),
+                    "status": str(w.get("status") or ""),
+                    "step": str(w.get("lastPluginDetails", {}).get("source", "") if isinstance(w.get("lastPluginDetails"), dict) else (w.get("step") or "")),
+                    "fps": w.get("fps"),
+                })
+
+        lib_names = {}
+        try:
+            libs = tdarr_req("/api/v2/cruddb", "POST", {
+                "data": {"collection": "LibrarySettingsJSONDB", "mode": "getAll"}
+            }) or []
+            for lib in libs:
+                if isinstance(lib, dict) and lib.get("_id"):
+                    lib_names[lib["_id"]] = lib.get("name", lib["_id"])
+        except Exception as exc:
+            log(f"Warning: failed reading LibrarySettingsJSONDB for queue snapshot: {exc}")
+
+        stats = {}
+        try:
+            stat_rows = tdarr_req("/api/v2/cruddb", "POST", {
+                "data": {"collection": "StatisticsJSONDB", "mode": "getAll"}
+            }) or []
+            s0 = stat_rows[0] if stat_rows and isinstance(stat_rows[0], dict) else {}
+            stats = {
+                "total_files": int(s0.get("totalFileCount") or 0),
+                "total_transcodes": int(s0.get("totalTranscodeCount") or 0),
+                "space_saved_gb": round(_safe_float(s0.get("sizeDiff"), 0.0), 2),
+                "healthcheck_queued": int(s0.get("table0Count") or 0),
+                "queued_count": int(s0.get("table1Count") or 0),
+                "completed_count": int(s0.get("table2Count") or 0),
+                "errored_count": int(s0.get("table3Count") or 0),
+            }
+        except Exception as exc:
+            log(f"Warning: failed reading StatisticsJSONDB: {exc}")
+
+        queued_items = []
+        try:
+            t1 = tdarr_req("/api/v2/client/status-tables", "POST", {
+                "data": {"start": 0, "pageSize": 25, "filters": [], "sorts": [], "opts": {"table": "table1"}}
+            }) or {}
+            rows = t1.get("array") if isinstance(t1, dict) else []
+            for row in (rows or []):
+                if not isinstance(row, dict):
+                    continue
+                fpath = str(row.get("file") or row.get("_id") or "")
+                db_id = str(row.get("DB") or row.get("library_id") or "")
+                size_raw = row.get("file_size")
+                size_mb = round(_safe_float(size_raw, 0.0), 1) if size_raw is not None else 0.0
+                queued_items.append({
+                    "file": fpath,
+                    "basename": os.path.basename(fpath) if fpath else "",
+                    "library_id": db_id,
+                    "library": lib_names.get(db_id, db_id),
+                    "codec": str(row.get("video_codec_name") or ""),
+                    "resolution": str(row.get("video_resolution") or ""),
+                    "size_mb": size_mb,
+                })
+        except Exception as exc:
+            log(f"Warning: failed reading status-tables table1: {exc}")
+
+        staged_items = []
+        try:
+            staged_rows = tdarr_req("/api/v2/cruddb", "POST", {
+                "data": {"collection": "StagedJSONDB", "mode": "getAll"}
+            }) or []
+            for sr in staged_rows:
+                if not isinstance(sr, dict):
+                    continue
+                sid = str(sr.get("_id") or "")
+                fobj = sr.get("fileObj") if isinstance(sr.get("fileObj"), dict) else {}
+                fpath = str(sr.get("file") or fobj.get("file") or fobj.get("_id") or sid)
+                db_id = str(sr.get("DB") or fobj.get("DB") or "")
+                old_mb = _safe_float(sr.get("oldSize") or fobj.get("file_size"), 0.0)
+                new_mb = _safe_float(sr.get("newSize") or sr.get("new_size"), 0.0)
+                saved_mb = round(old_mb - new_mb, 1) if (old_mb > 0 and new_mb > 0) else 0.0
+                saved_pct = round(((old_mb - new_mb) / old_mb) * 100.0, 1) if (old_mb > 0 and new_mb > 0) else 0.0
+                staged_items.append({
+                    "id": sid,
+                    "file": fpath,
+                    "basename": os.path.basename(fpath) if fpath else sid,
+                    "library": lib_names.get(db_id, db_id),
+                    "old_size_mb": round(old_mb, 1),
+                    "new_size_mb": round(new_mb, 1),
+                    "saved_mb": saved_mb,
+                    "saved_pct": saved_pct,
+                })
+        except Exception as exc:
+            log(f"Warning: failed reading StagedJSONDB: {exc}")
+
+        update_status(
+            active_workers=active_workers,
+            queued_items=queued_items,
+            staged_items=staged_items,
+            stats=stats,
+        )
+        return active_workers
 
 
     def main():
@@ -954,13 +1138,20 @@ data:
             should_pause = not (is_idle and idle_secs >= IDLE_COOLDOWN_SEC)
             try:
                 nodes = tdarr_req("/api/v2/get-nodes") or {}
+                active_workers = []
                 if nodes:
                     ensure_node_worker_limits(nodes)
                     set_nodes_paused(should_pause, nodes)
-                    update_status(
-                        tdarr_ok=True,
-                        state="paused_jellyfin" if should_pause else "idle_ready",
-                    )
+                    active_workers = collect_tdarr_queue_snapshot(nodes)
+                if active_workers:
+                    next_state = "transcoding"
+                elif should_pause and is_idle and idle_secs < IDLE_COOLDOWN_SEC:
+                    next_state = "waiting_cooldown"
+                elif should_pause:
+                    next_state = "paused_jellyfin"
+                else:
+                    next_state = "idle_ready"
+                update_status(tdarr_ok=True, state=next_state)
             except Exception as exc:
                 log(f"Warning: Tdarr node check failed: {exc}")
                 update_status(tdarr_ok=False, last_error=f"Tdarr error: {exc}")

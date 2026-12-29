@@ -54,6 +54,10 @@ data:
         "MEDIA_MOVER_URL",
         "http://media-mover-svc.media.svc.cluster.local",
     ).rstrip("/")
+    TDARR_CONTROLLER_URL = os.environ.get(
+        "TDARR_CONTROLLER_URL",
+        "http://tdarr-svc.media.svc.cluster.local:8081",
+    ).rstrip("/")
 
     DASHBOARD_SELF_SERVICES = {("homelab-dashboard", "homelab-dashboard-svc")}
     DASHBOARD_SELF_PVCS = {
@@ -1106,8 +1110,37 @@ data:
         }
 
 
+    def fetch_tdarr_status() -> dict:
+        fallback = {
+            "reachable": False,
+            "state": "unreachable",
+            "tdarr_url": "http://tdarr.internal",
+            "active_workers": [],
+            "queued_items": [],
+            "staged_items": [],
+            "synced_shows": [],
+            "stats": {},
+        }
+        try:
+            req = urllib.request.Request(
+                f"{TDARR_CONTROLLER_URL}/status",
+                headers={"Accept": "application/json"},
+            )
+            with urllib.request.urlopen(req, timeout=2.0) as resp:
+                payload = json.loads(resp.read().decode("utf-8"))
+            if isinstance(payload, dict):
+                result = dict(payload)
+                result["reachable"] = True
+                return result
+        except Exception as exc:
+            fallback["error"] = str(exc)
+            return fallback
+        fallback["error"] = "invalid response"
+        return fallback
+
+
     def build_cluster_snapshot(force: bool = False) -> dict:
-        with ThreadPoolExecutor(max_workers=11) as pool:
+        with ThreadPoolExecutor(max_workers=12) as pool:
             f_svcs = pool.submit(k8s_get, "/api/v1/services")
             f_eps = pool.submit(k8s_get, "/api/v1/endpoints")
             f_ings = pool.submit(k8s_get, "/apis/networking.k8s.io/v1/ingresses")
@@ -1119,6 +1152,7 @@ data:
             f_pve = pool.submit(fetch_proxmox_telemetry)
             f_wan = pool.submit(get_public_wan_ip, force)
             f_mover = pool.submit(fetch_media_mover_status)
+            f_tdarr = pool.submit(fetch_tdarr_status)
 
             services_raw = f_svcs.result().get("items", [])
             endpoints_raw = f_eps.result().get("items", [])
@@ -1131,6 +1165,7 @@ data:
             proxmox_data = f_pve.result()
             public_wan_ip = f_wan.result()
             media_mover_data = f_mover.result()
+            tdarr_data = f_tdarr.result()
 
         k8s_node_metrics = {}
         if not prom_nodes:
@@ -1696,6 +1731,7 @@ data:
             "nodes": nodes_summary,
             "proxmox": proxmox_data,
             "mediaMover": media_mover_data,
+            "tdarr": tdarr_data,
             "services": discovered,
         }
 
@@ -1820,6 +1856,37 @@ data:
             if not allowed:
                 self.log_message("BLOCKED POST to %s (%s)", path, zone)
                 self.send_json(403, {"ok": False, "error": "Forbidden: LAN or Tailscale required"})
+                return
+
+            if path == "/api/tdarr/sync":
+                req = urllib.request.Request(
+                    f"{TDARR_CONTROLLER_URL}/scan",
+                    data=b"",
+                    headers={"Accept": "application/json"},
+                    method="POST",
+                )
+                try:
+                    with urllib.request.urlopen(req, timeout=20) as resp:
+                        payload = json.loads(resp.read().decode("utf-8"))
+                        code = resp.status
+                except urllib.error.HTTPError as exc:
+                    code = exc.code
+                    try:
+                        payload = json.loads(exc.read().decode("utf-8"))
+                    except Exception:
+                        payload = {"ok": False, "error": str(exc)}
+                except Exception as exc:
+                    self.log_message("ERROR triggering tdarr sync/scan: %s", exc)
+                    self.send_json(502, {"ok": False, "error": f"Failed to reach tdarr-controller: {exc}"})
+                    return
+
+                if 200 <= code < 300:
+                    with _CACHE_LOCK:
+                        _CACHE_TS = 0.0
+                    self.log_message("SYNC tdarr accepted for %s (%s)", clean_ip, zone)
+                else:
+                    self.log_message("SYNC tdarr rejected (%s) for %s: %s", code, clean_ip, payload.get("error"))
+                self.send_json(code, payload)
                 return
 
             if path != "/api/media-mover/trigger":
