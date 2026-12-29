@@ -754,3 +754,116 @@ spec:
                   else:
                       summary = repr(preview)
                   print(f"Cleanuparr: Seeker preview OK for {inst_name} ({summary})")
+
+              # 7. Ensure Sonarr Tdarr tags and HEVC-preferring Custom Formats exist (upgradeAllowed stays false)
+              sonarr_url = os.environ["SONARR_URL"].rstrip("/")
+              sonarr_key = app_keys["Sonarr"]
+
+              desired_tags = ["transcode", "transcode-anime", "transcode-4k"]
+              existing_tags = api_call(f"{sonarr_url}/api/v3/tag", sonarr_key) or []
+              tag_labels = {t.get("label", "").lower() for t in existing_tags}
+              for label in desired_tags:
+                  if label.lower() in tag_labels:
+                      print(f"Sonarr: tag '{label}' already exists (unchanged)")
+                  else:
+                      api_call(f"{sonarr_url}/api/v3/tag", sonarr_key, method="POST", payload={"label": label})
+                      print(f"Sonarr: created tag '{label}'")
+
+              desired_cfs = [
+                  (
+                      "Prefer x265 / HEVC",
+                      100,
+                      {
+                          "name": "Prefer x265 / HEVC",
+                          "includeCustomFormatWhenRenaming": False,
+                          "specifications": [
+                              {
+                                  "name": "x265 or HEVC",
+                                  "implementation": "ReleaseTitleSpecification",
+                                  "negate": False,
+                                  "required": True,
+                                  "fields": [{"name": "value", "value": r"(?i)\b(x265|h\.?265|hevc)\b"}],
+                              }
+                          ],
+                      },
+                  ),
+                  (
+                      "Penalize Remux",
+                      -1000,
+                      {
+                          "name": "Penalize Remux",
+                          "includeCustomFormatWhenRenaming": False,
+                          "specifications": [
+                              {
+                                  "name": "Remux",
+                                  "implementation": "ReleaseTitleSpecification",
+                                  "negate": False,
+                                  "required": True,
+                                  "fields": [{"name": "value", "value": r"(?i)\bremux\b"}],
+                              }
+                          ],
+                      },
+                  ),
+                  (
+                      "Penalize Lossless Audio",
+                      -500,
+                      {
+                          "name": "Penalize Lossless Audio",
+                          "includeCustomFormatWhenRenaming": False,
+                          "specifications": [
+                              {
+                                  "name": "Lossless Audio (FLAC/DTS-HD/TrueHD/LPCM)",
+                                  "implementation": "ReleaseTitleSpecification",
+                                  "negate": False,
+                                  "required": True,
+                                  "fields": [{"name": "value", "value": r"(?i)\b(flac|dts-?hd|truehd|lpcm)\b"}],
+                              }
+                          ],
+                      },
+                  ),
+              ]
+
+              existing_cfs = {cf["name"]: cf for cf in (api_call(f"{sonarr_url}/api/v3/customformat", sonarr_key) or [])}
+              cf_scores = {}
+              for cf_name, score, payload in desired_cfs:
+                  if cf_name in existing_cfs:
+                      cf_id = existing_cfs[cf_name]["id"]
+                      cur = existing_cfs[cf_name]
+                      cur_val = next(
+                          (f.get("value") for s in (cur.get("specifications") or []) for f in (s.get("fields") or []) if f.get("name") == "value"),
+                          None,
+                      )
+                      want_val = payload["specifications"][0]["fields"][0]["value"]
+                      if cur_val != want_val:
+                          upd = dict(payload)
+                          upd["id"] = cf_id
+                          api_call(f"{sonarr_url}/api/v3/customformat/{cf_id}", sonarr_key, method="PUT", payload=upd)
+                          print(f"Sonarr: updated custom format '{cf_name}' (id={cf_id})")
+                      else:
+                          print(f"Sonarr: custom format '{cf_name}' already up to date (id={cf_id})")
+                  else:
+                      created = api_call(f"{sonarr_url}/api/v3/customformat", sonarr_key, method="POST", payload=payload)
+                      cf_id = created["id"]
+                      print(f"Sonarr: created custom format '{cf_name}' (id={cf_id})")
+                  cf_scores[cf_id] = (cf_name, score)
+
+              sonarr_profiles = api_call(f"{sonarr_url}/api/v3/qualityprofile", sonarr_key) or []
+              for prof in sonarr_profiles:
+                  items = list(prof.get("formatItems") or [])
+                  by_id = {it["format"]: it for it in items}
+                  changed = False
+                  for cf_id, (cf_name, score) in cf_scores.items():
+                      if cf_id in by_id:
+                          if by_id[cf_id].get("score") != score:
+                              by_id[cf_id]["score"] = score
+                              changed = True
+                      else:
+                          items.append({"format": cf_id, "name": cf_name, "score": score})
+                          changed = True
+                  if changed:
+                      prof["formatItems"] = items
+                      prof["upgradeAllowed"] = False
+                      api_call(f"{sonarr_url}/api/v3/qualityprofile/{prof['id']}", sonarr_key, method="PUT", payload=prof)
+                      print(f"Sonarr: applied custom format scores to quality profile '{prof.get('name')}' (id={prof['id']})")
+                  else:
+                      print(f"Sonarr: quality profile '{prof.get('name')}' custom format scores already up to date")

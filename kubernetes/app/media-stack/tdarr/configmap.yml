@@ -1,0 +1,782 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tdarr-controller-script
+  namespace: media
+  labels:
+    app: tdarr
+    app.kubernetes.io/part-of: media-stack
+data:
+  controller.py: |
+    #!/usr/bin/env python3
+    """
+    Tdarr controller sidecar for homelab media-stack:
+      1. Reads Tdarr's local auto-generated API key from /tdarr-configs/Tdarr_Node_Config.json
+         (no static API keys committed to Git).
+      2. Sets internal node worker limits (1 GPU, 1 CPU, 1 healthcheck CPU).
+      3. Seeds 3 Flows idempotently into FlowsJSONDB (never overwrites existing flows):
+           - flow-tv-qsv    (transcode)       : Intel QSV HEVC 10-bit + lossless audio -> EAC3/AAC
+           - flow-tv-anime  (transcode-anime) : CPU libx265 10-bit (pools=2) + lossless audio -> EAC3/AAC
+           - flow-tv-4k     (transcode-4k)    : 4K HDR > 9 Mbps -> QSV 10-bit ~7 Mbps + lossless audio -> EAC3/AAC
+      4. Polls Sonarr every TAG_SYNC_INTERVAL_SEC (60s) and syncs one Tdarr library
+         per tagged show (untagged shows are never scanned or touched).
+      5. Polls Jellyfin /Sessions (+ Prometheus I/O fail-soft) every JELLYFIN_CHECK_INTERVAL_SEC (15s)
+         and automatically pauses all Tdarr nodes whenever Jellyfin has an active session,
+         resuming after IDLE_COOLDOWN_SEC (120s) of continuous idleness.
+      6. Serves /healthz and /status on :STATUS_PORT (8081).
+    """
+    from datetime import datetime, timezone
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    import json
+    import os
+    import signal
+    import threading
+    import time
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+
+    TDARR_URL = os.environ.get("TDARR_URL", "http://127.0.0.1:8265").rstrip("/")
+    TDARR_NODE_CONFIG = os.environ.get("TDARR_NODE_CONFIG", "/tdarr-configs/Tdarr_Node_Config.json")
+    TDARR_NODE_NAME = os.environ.get("TDARR_NODE_NAME", "k3s-worker-2-internal")
+
+    SONARR_URL = os.environ.get("SONARR_URL", "http://sonarr-svc.media.svc.cluster.local").rstrip("/")
+    SONARR_API_KEY = os.environ.get("SONARR_API_KEY", "").strip()
+    JELLYFIN_URL = os.environ.get("JELLYFIN_URL", "http://jellyfin-svc.media.svc.cluster.local").rstrip("/")
+    JELLYFIN_API_KEY = os.environ.get("JELLYFIN_API_KEY", "").strip()
+    PROMETHEUS_URL = os.environ.get(
+        "PROMETHEUS_URL", "http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090"
+    ).rstrip("/")
+    JELLYFIN_IO_THRESHOLD_BPS = float(os.environ.get("JELLYFIN_IO_THRESHOLD_BPS", "262144"))
+
+    IDLE_COOLDOWN_SEC = int(os.environ.get("IDLE_COOLDOWN_SEC", "120"))
+    TAG_SYNC_INTERVAL_SEC = int(os.environ.get("TAG_SYNC_INTERVAL_SEC", "60"))
+    JELLYFIN_CHECK_INTERVAL_SEC = int(os.environ.get("JELLYFIN_CHECK_INTERVAL_SEC", "15"))
+    STATUS_PORT = int(os.environ.get("STATUS_PORT", "8081"))
+
+    # Priority order: 4K > anime > default QSV
+    TAG_TO_PROFILE = [
+        ("transcode-4k", "flow-tv-4k", "4K HDR"),
+        ("transcode-anime", "flow-tv-anime", "Anime x265"),
+        ("transcode", "flow-tv-qsv", "QSV HEVC"),
+    ]
+    DESIRED_TAGS = [t for t, _, _ in TAG_TO_PROFILE]
+    MANAGED_LIB_PREFIX = "sonarr-series-"
+
+    TARGET_WORKER_LIMITS = {
+        "healthcheckcpu": 1,
+        "healthcheckgpu": 0,
+        "transcodecpu": 1,
+        "transcodegpu": 1,
+    }
+
+    stop_event = threading.Event()
+    status_lock = threading.Lock()
+    status_data = {
+        "state": "starting",
+        "updated_at": None,
+        "tdarr_ok": False,
+        "tdarr_version": None,
+        "tdarr_nodes_paused": None,
+        "tdarr_worker_limits": None,
+        "flows_seeded": [],
+        "sonarr_ok": False,
+        "synced_shows": [],
+        "disabled_shows": [],
+        "jellyfin_api_ok": False,
+        "jellyfin_idle": False,
+        "jellyfin_active_sessions": None,
+        "prometheus_ok": False,
+        "jellyfin_rx_bps": None,
+        "jellyfin_tx_bps": None,
+        "idle_seconds": 0,
+        "idle_cooldown_sec": IDLE_COOLDOWN_SEC,
+        "busy_reason": None,
+        "last_error": None,
+    }
+    _last_prom_error = None
+
+
+    def log(msg: str):
+        ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        print(f"[{ts}] {msg}", flush=True)
+
+
+    def update_status(**kwargs):
+        with status_lock:
+            status_data.update(kwargs)
+            status_data["updated_at"] = datetime.now(timezone.utc).isoformat()
+
+
+    def get_status() -> dict:
+        with status_lock:
+            return dict(status_data)
+
+
+    class StatusHandler(BaseHTTPRequestHandler):
+        def log_message(self, fmt, *args):
+            return
+
+        def _send_json(self, code: int, payload: dict):
+            body = json.dumps(payload, indent=2).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            if self.path == "/healthz":
+                self._send_json(200, {"ok": True})
+            elif self.path == "/status":
+                self._send_json(200, get_status())
+            else:
+                self._send_json(404, {"error": "not found"})
+
+
+    def start_http_server():
+        srv = ThreadingHTTPServer(("0.0.0.0", STATUS_PORT), StatusHandler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        log(f"Status HTTP server listening on :{STATUS_PORT} (/healthz, /status)")
+
+
+    def read_tdarr_api_key() -> str:
+        env_key = os.environ.get("TDARR_API_KEY", "").strip()
+        if env_key:
+            return env_key
+        try:
+            with open(TDARR_NODE_CONFIG, "r", encoding="utf-8") as f:
+                return str(json.load(f).get("apiKey", "")).strip()
+        except Exception:
+            return ""
+
+
+    def tdarr_req(path: str, method: str = "GET", payload=None):
+        headers = {"Accept": "application/json"}
+        api_key = read_tdarr_api_key()
+        if api_key:
+            headers["x-api-key"] = api_key
+        data = None
+        if payload is not None:
+            data = json.dumps(payload).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        req = urllib.request.Request(f"{TDARR_URL}{path}", data=data, headers=headers, method=method)
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            raw = resp.read().decode("utf-8").strip()
+            if not raw:
+                return None
+            try:
+                return json.loads(raw)
+            except json.JSONDecodeError:
+                return raw
+
+
+    def sonarr_req(path: str, method: str = "GET", payload=None):
+        headers = {"X-Api-Key": SONARR_API_KEY, "Accept": "application/json"}
+        data = None
+        if payload is not None:
+            data = json.dumps(payload).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        req = urllib.request.Request(f"{SONARR_URL}{path}", data=data, headers=headers, method=method)
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            raw = resp.read().decode("utf-8").strip()
+            return json.loads(raw) if raw else None
+
+
+    def prom_scalar(expr: str) -> float:
+        qs = urllib.parse.urlencode({"query": expr})
+        url = f"{PROMETHEUS_URL}/api/v1/query?{qs}"
+        req = urllib.request.Request(url, headers={"Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=6) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+        if payload.get("status") != "success":
+            raise RuntimeError(f"Prometheus query failed: {payload}")
+        results = payload.get("data", {}).get("result", [])
+        if not results:
+            return 0.0
+        return float(results[0]["value"][1])
+
+
+    def check_jellyfin_idle():
+        global _last_prom_error
+        api_ok = False
+        active_sessions = None
+        prom_ok = False
+        rx_bps = None
+        tx_bps = None
+        reasons = []
+
+        if not JELLYFIN_API_KEY:
+            reasons.append("JELLYFIN_API_KEY not set")
+        else:
+            try:
+                req = urllib.request.Request(
+                    f"{JELLYFIN_URL}/Sessions",
+                    headers={"Authorization": f'MediaBrowser Token="{JELLYFIN_API_KEY}"', "Accept": "application/json"},
+                )
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    sessions = json.loads(resp.read().decode("utf-8"))
+                playing = [s for s in sessions if s.get("NowPlayingItem")]
+                active_sessions = len(playing)
+                api_ok = True
+                if active_sessions > 0:
+                    reasons.append(f"{active_sessions} active Jellyfin session(s)")
+            except Exception as exc:
+                reasons.append(f"Jellyfin API error: {exc}")
+
+        try:
+            rx_bps = prom_scalar(
+                'sum(rate(container_network_receive_bytes_total{namespace="media",pod=~"jellyfin-app-.*",interface!="lo"}[2m])) or vector(0)'
+            )
+            tx_bps = prom_scalar(
+                'sum(rate(container_network_transmit_bytes_total{namespace="media",pod=~"jellyfin-app-.*",interface!="lo"}[2m])) or vector(0)'
+            )
+            prom_ok = True
+            if _last_prom_error is not None:
+                log("Prometheus recovered; Jellyfin I/O monitoring active again.")
+                _last_prom_error = None
+            total_bps = rx_bps + tx_bps
+            if total_bps > JELLYFIN_IO_THRESHOLD_BPS:
+                reasons.append(
+                    f"Jellyfin I/O {total_bps / 1024:.1f} KiB/s > {JELLYFIN_IO_THRESHOLD_BPS / 1024:.1f} KiB/s"
+                )
+        except Exception as exc:
+            err_str = str(exc)
+            if err_str != _last_prom_error:
+                log(f"Warning: Prometheus unavailable ({err_str}); gating on Jellyfin /Sessions only")
+                _last_prom_error = err_str
+
+        is_idle = api_ok and len(reasons) == 0
+        reason = None if is_idle else "; ".join(reasons)
+        update_status(
+            jellyfin_api_ok=api_ok,
+            jellyfin_idle=is_idle,
+            jellyfin_active_sessions=active_sessions,
+            prometheus_ok=prom_ok,
+            jellyfin_rx_bps=round(rx_bps, 1) if rx_bps is not None else None,
+            jellyfin_tx_bps=round(tx_bps, 1) if tx_bps is not None else None,
+            busy_reason=reason,
+        )
+        return is_idle, reason
+
+
+    # ---- Flow Builders (exact Tdarr 3.14.00 CommunityFlowPlugins schemas) ----
+    def _node(nid, name, plugin_name, version, x, y, inputs_db=None):
+        n = {
+            "name": name,
+            "sourceRepo": "Community",
+            "pluginName": plugin_name,
+            "version": version,
+            "id": nid,
+            "position": {"x": x, "y": y},
+        }
+        if inputs_db is not None:
+            n["inputsDB"] = inputs_db
+        return n
+
+
+    def _edge(eid, src, handle, dst):
+        return {
+            "source": src,
+            "sourceHandle": str(handle),
+            "target": dst,
+            "targetHandle": None,
+            "id": eid,
+        }
+
+
+    def _append_audio_and_post_steps(p, nodes, edges, entry_edges, base_y):
+        """
+        Shared tail for all 3 flows:
+          1. Detect lossless audio (flac, truehd, dts, dca) -> convert via a9hd:
+               - 6/8ch -> eac3 640k
+               - 1/2ch -> aac 192k
+             (compressed audio & all subtitles are copied untouched).
+          2. Compare file size ratio (must be 10%-90% of original; >=10% smaller).
+          3. Require Review (Manual Accept in Tdarr Staging UI).
+          4. Replace Original File -> Notify Sonarr (RescanSeries) -> Jellyfin Library Refresh.
+        """
+        jf_headers = json.dumps({
+            "Authorization": f'MediaBrowser Token="{JELLYFIN_API_KEY}"',
+            "Content-Type": "application/json",
+        })
+        lossless_codecs = "flac,truehd,dca,dts,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le"
+
+        nodes.extend([
+            _node(f"{p}_af", "Has FLAC?", "checkAudioCodec", "1.0.0", 200, base_y, {"codec": "flac", "checkBitrate": "false"}),
+            _node(f"{p}_at", "Has TrueHD?", "checkAudioCodec", "1.0.0", 420, base_y, {"codec": "truehd", "checkBitrate": "false"}),
+            _node(f"{p}_ad", "Has DTS?", "checkAudioCodec", "1.0.0", 640, base_y, {"codec": "dts", "checkBitrate": "false"}),
+            _node(f"{p}_ac", "Has DCA?", "checkAudioCodec", "1.0.0", 860, base_y, {"codec": "dca", "checkBitrate": "false"}),
+            _node(f"{p}_ch6", "Is 6ch+?", "checkChannelCount", "1.0.0", 300, base_y + 130, {"channelCount": "6"}),
+            _node(f"{p}_ch8", "Is 8ch?", "checkChannelCount", "1.0.0", 520, base_y + 130, {"channelCount": "8"}),
+            _node(f"{p}_ea", "Lossless 5.1+ -> EAC3", "runClassicTranscodePlugin", "2.0.0", 240, base_y + 260, {
+                "pluginSourceId": "Community:Tdarr_Plugin_a9hd_FFMPEG_Transcode_Specific_Audio_Stream_Codecs",
+                "codecs_to_transcode": lossless_codecs,
+                "codec": "eac3",
+                "bitrate": "640k",
+            }),
+            _node(f"{p}_aa", "Lossless 2.0 -> AAC", "runClassicTranscodePlugin", "2.0.0", 560, base_y + 260, {
+                "pluginSourceId": "Community:Tdarr_Plugin_a9hd_FFMPEG_Transcode_Specific_Audio_Stream_Codecs",
+                "codecs_to_transcode": lossless_codecs,
+                "codec": "aac",
+                "bitrate": "192k",
+            }),
+            _node(f"{p}_sz", "Check >=10% Smaller", "compareFileSizeRatio", "2.0.0", 480, base_y + 410, {
+                "greaterThan": "10",
+                "lessThan": "90",
+            }),
+            _node(f"{p}_fl", "Fail (Not Smaller)", "failFlow", "1.0.0", 840, base_y + 410, {
+                "reason": "Output file was not at least 10% smaller than original (or <10% sanity floor)",
+            }),
+            _node(f"{p}_rv", "Require Review (Staging)", "requireReview", "1.0.0", 480, base_y + 530),
+            _node(f"{p}_rp", "Replace Original File", "replaceOriginalFile", "1.0.0", 480, base_y + 650),
+            _node(f"{p}_sn", "Notify Sonarr", "notifyRadarrOrSonarr", "2.0.0", 480, base_y + 770, {
+                "arr": "sonarr",
+                "arr_host": SONARR_URL,
+                "arr_api_key": SONARR_API_KEY,
+            }),
+            _node(f"{p}_jf", "Refresh Jellyfin", "webRequest", "1.0.0", 480, base_y + 890, {
+                "method": "post",
+                "requestUrl": f"{JELLYFIN_URL}/Library/Refresh",
+                "requestHeaders": jf_headers,
+                "requestBody": "{}",
+                "logResponseBody": "false",
+                "output2StatusCodes": "400-599",
+                "output2OnNetworkError": "true",
+            }),
+        ])
+
+        for i, (src, handle) in enumerate(entry_edges):
+            edges.append(_edge(f"{p}_ae{i}", src, handle, f"{p}_af"))
+
+        # Audio detection chain -> channel check or skip straight to size check
+        edges.extend([
+            _edge(f"{p}_e_af1", f"{p}_af", 1, f"{p}_ch6"),
+            _edge(f"{p}_e_af2", f"{p}_af", 2, f"{p}_at"),
+            _edge(f"{p}_e_at1", f"{p}_at", 1, f"{p}_ch6"),
+            _edge(f"{p}_e_at2", f"{p}_at", 2, f"{p}_ad"),
+            _edge(f"{p}_e_ad1", f"{p}_ad", 1, f"{p}_ch6"),
+            _edge(f"{p}_e_ad2", f"{p}_ad", 2, f"{p}_ac"),
+            _edge(f"{p}_e_ac1", f"{p}_ac", 1, f"{p}_ch6"),
+            _edge(f"{p}_e_ac2", f"{p}_ac", 2, f"{p}_sz"),
+            _edge(f"{p}_e_c61", f"{p}_ch6", 1, f"{p}_ea"),
+            _edge(f"{p}_e_c62", f"{p}_ch6", 2, f"{p}_ch8"),
+            _edge(f"{p}_e_c81", f"{p}_ch8", 1, f"{p}_ea"),
+            _edge(f"{p}_e_c82", f"{p}_ch8", 2, f"{p}_aa"),
+            _edge(f"{p}_e_ea1", f"{p}_ea", 1, f"{p}_sz"),
+            _edge(f"{p}_e_ea2", f"{p}_ea", 2, f"{p}_sz"),
+            _edge(f"{p}_e_aa1", f"{p}_aa", 1, f"{p}_sz"),
+            _edge(f"{p}_e_aa2", f"{p}_aa", 2, f"{p}_sz"),
+            _edge(f"{p}_e_sz1", f"{p}_sz", 1, f"{p}_rv"),
+            _edge(f"{p}_e_sz2", f"{p}_sz", 2, f"{p}_fl"),
+            _edge(f"{p}_e_sz3", f"{p}_sz", 3, f"{p}_fl"),
+            _edge(f"{p}_e_rv1", f"{p}_rv", 1, f"{p}_rp"),
+            _edge(f"{p}_e_rp1", f"{p}_rp", 1, f"{p}_sn"),
+            _edge(f"{p}_e_sn1", f"{p}_sn", 1, f"{p}_jf"),
+            _edge(f"{p}_e_sn2", f"{p}_sn", 2, f"{p}_jf"),
+        ])
+
+
+    def build_flow_qsv() -> dict:
+        p = "fq"
+        nodes = [
+            _node(f"{p}_in", "Input File", "inputFile", "1.0.0", 480, 50),
+            _node(f"{p}_wt", "Use GPU Worker", "tagsWorkerType", "1.0.0", 480, 150, {"requiredWorkerType": "GPU"}),
+            _node(f"{p}_cv", "Already HEVC?", "checkVideoCodec", "1.0.0", 480, 260, {"codec": "hevc"}),
+            _node(f"{p}_fs", "Start FFmpeg", "ffmpegCommandStart", "1.0.0", 240, 380),
+            _node(f"{p}_ve", "QSV HEVC ICQ 23", "ffmpegCommandSetVideoEncoder", "1.0.0", 240, 480, {
+                "outputCodec": "hevc",
+                "ffmpegPresetEnabled": "true",
+                "ffmpegPreset": "medium",
+                "ffmpegQualityEnabled": "true",
+                "ffmpegQuality": "23",
+                "hardwareEncoding": "true",
+                "hardwareType": "qsv",
+                "hardwareDecoding": "true",
+                "forceEncoding": "false",
+            }),
+            _node(f"{p}_10", "10-bit Video", "ffmpegCommand10BitVideo", "1.0.0", 240, 580),
+            _node(f"{p}_ct", "Set MKV Container", "ffmpegCommandSetContainer", "1.0.0", 240, 680, {"container": "mkv", "forceConform": "true"}),
+            _node(f"{p}_ex", "Execute FFmpeg", "ffmpegCommandExecute", "1.0.0", 240, 780),
+        ]
+        edges = [
+            _edge(f"{p}_e1", f"{p}_in", 1, f"{p}_wt"),
+            _edge(f"{p}_e2", f"{p}_wt", 1, f"{p}_cv"),
+            _edge(f"{p}_e3", f"{p}_cv", 2, f"{p}_fs"),
+            _edge(f"{p}_e4", f"{p}_fs", 1, f"{p}_ve"),
+            _edge(f"{p}_e5", f"{p}_ve", 1, f"{p}_10"),
+            _edge(f"{p}_e6", f"{p}_10", 1, f"{p}_ct"),
+            _edge(f"{p}_e7", f"{p}_ct", 1, f"{p}_ex"),
+        ]
+        _append_audio_and_post_steps(p, nodes, edges, [(f"{p}_ex", 1), (f"{p}_cv", 1)], base_y=920)
+        return {
+            "_id": "flow-tv-qsv",
+            "name": "TV - QSV HEVC 10-bit",
+            "flowPlugins": nodes,
+            "flowEdges": edges,
+        }
+
+
+    def build_flow_anime() -> dict:
+        p = "fa"
+        nodes = [
+            _node(f"{p}_in", "Input File", "inputFile", "1.0.0", 480, 50),
+            _node(f"{p}_wt", "Use CPU Worker", "tagsWorkerType", "1.0.0", 480, 150, {"requiredWorkerType": "CPU"}),
+            _node(f"{p}_cv", "Already HEVC?", "checkVideoCodec", "1.0.0", 480, 260, {"codec": "hevc"}),
+            _node(f"{p}_fs", "Start FFmpeg", "ffmpegCommandStart", "1.0.0", 240, 380),
+            _node(f"{p}_ve", "libx265 CRF 22", "ffmpegCommandSetVideoEncoder", "1.0.0", 240, 480, {
+                "outputCodec": "hevc",
+                "ffmpegPresetEnabled": "true",
+                "ffmpegPreset": "medium",
+                "ffmpegQualityEnabled": "true",
+                "ffmpegQuality": "22",
+                "hardwareEncoding": "false",
+                "hardwareType": "auto",
+                "hardwareDecoding": "false",
+                "forceEncoding": "false",
+            }),
+            _node(f"{p}_10", "10-bit Video", "ffmpegCommand10BitVideo", "1.0.0", 240, 580),
+            _node(f"{p}_ca", "Limit x265 Threads", "ffmpegCommandCustomArguments", "1.0.0", 240, 680, {
+                "inputArguments": "",
+                "outputArguments": "-x265-params pools=2",
+            }),
+            _node(f"{p}_ct", "Set MKV Container", "ffmpegCommandSetContainer", "1.0.0", 240, 780, {"container": "mkv", "forceConform": "true"}),
+            _node(f"{p}_ex", "Execute FFmpeg", "ffmpegCommandExecute", "1.0.0", 240, 880),
+        ]
+        edges = [
+            _edge(f"{p}_e1", f"{p}_in", 1, f"{p}_wt"),
+            _edge(f"{p}_e2", f"{p}_wt", 1, f"{p}_cv"),
+            _edge(f"{p}_e3", f"{p}_cv", 2, f"{p}_fs"),
+            _edge(f"{p}_e4", f"{p}_fs", 1, f"{p}_ve"),
+            _edge(f"{p}_e5", f"{p}_ve", 1, f"{p}_10"),
+            _edge(f"{p}_e6", f"{p}_10", 1, f"{p}_ca"),
+            _edge(f"{p}_e7", f"{p}_ca", 1, f"{p}_ct"),
+            _edge(f"{p}_e8", f"{p}_ct", 1, f"{p}_ex"),
+        ]
+        _append_audio_and_post_steps(p, nodes, edges, [(f"{p}_ex", 1), (f"{p}_cv", 1)], base_y=1020)
+        return {
+            "_id": "flow-tv-anime",
+            "name": "TV - Anime x265 10-bit",
+            "flowPlugins": nodes,
+            "flowEdges": edges,
+        }
+
+
+    def build_flow_4k() -> dict:
+        p = "f4"
+        nodes = [
+            _node(f"{p}_in", "Input File", "inputFile", "1.0.0", 480, 50),
+            _node(f"{p}_wt", "Use GPU Worker", "tagsWorkerType", "1.0.0", 480, 150, {"requiredWorkerType": "GPU"}),
+            _node(f"{p}_rs", "Is 4K?", "checkVideoResolution", "1.0.0", 480, 250),
+            _node(f"{p}_br", "Bitrate > 9 Mbps?", "checkOverallBitrate", "1.0.0", 300, 360, {
+                "unit": "kbps",
+                "greaterThan": "9000",
+                "lessThan": "200000",
+            }),
+            _node(f"{p}_fs", "Start FFmpeg", "ffmpegCommandStart", "1.0.0", 240, 470),
+            _node(f"{p}_ve", "QSV HEVC 4K HDR", "ffmpegCommandSetVideoEncoder", "1.0.0", 240, 570, {
+                "outputCodec": "hevc",
+                "ffmpegPresetEnabled": "true",
+                "ffmpegPreset": "medium",
+                "ffmpegQualityEnabled": "false",
+                "ffmpegQuality": "23",
+                "hardwareEncoding": "true",
+                "hardwareType": "qsv",
+                "hardwareDecoding": "true",
+                "forceEncoding": "true",
+            }),
+            _node(f"{p}_10", "10-bit Video", "ffmpegCommand10BitVideo", "1.0.0", 240, 670),
+            _node(f"{p}_vb", "Target 7 Mbps", "ffmpegCommandSetVideoBitrate", "1.0.0", 240, 770, {
+                "useInputBitrate": "false",
+                "bitrate": "7000",
+            }),
+            _node(f"{p}_ca", "Maxrate 10M", "ffmpegCommandCustomArguments", "1.0.0", 240, 870, {
+                "inputArguments": "",
+                "outputArguments": "-maxrate 10000k -bufsize 14000k",
+            }),
+            _node(f"{p}_ct", "Set MKV Container", "ffmpegCommandSetContainer", "1.0.0", 240, 970, {"container": "mkv", "forceConform": "true"}),
+            _node(f"{p}_ex", "Execute FFmpeg", "ffmpegCommandExecute", "1.0.0", 240, 1070),
+        ]
+        edges = [
+            _edge(f"{p}_e1", f"{p}_in", 1, f"{p}_wt"),
+            _edge(f"{p}_e2", f"{p}_wt", 1, f"{p}_rs"),
+            _edge(f"{p}_e3", f"{p}_rs", 6, f"{p}_br"),  # 4KUHD
+            _edge(f"{p}_e4", f"{p}_rs", 7, f"{p}_br"),  # DCI4K
+            _edge(f"{p}_e5", f"{p}_br", 1, f"{p}_fs"),
+            _edge(f"{p}_e6", f"{p}_fs", 1, f"{p}_ve"),
+            _edge(f"{p}_e7", f"{p}_ve", 1, f"{p}_10"),
+            _edge(f"{p}_e8", f"{p}_10", 1, f"{p}_vb"),
+            _edge(f"{p}_e9", f"{p}_vb", 1, f"{p}_ca"),
+            _edge(f"{p}_e10", f"{p}_ca", 1, f"{p}_ct"),
+            _edge(f"{p}_e11", f"{p}_ct", 1, f"{p}_ex"),
+        ]
+        # Non-4K or <=9 Mbps simply exits flow untouched
+        _append_audio_and_post_steps(p, nodes, edges, [(f"{p}_ex", 1)], base_y=1210)
+        return {
+            "_id": "flow-tv-4k",
+            "name": "TV - 4K HDR Compress",
+            "flowPlugins": nodes,
+            "flowEdges": edges,
+        }
+
+
+    def ensure_flows():
+        seeded = []
+        existing = tdarr_req("/api/v2/cruddb", "POST", {"data": {"collection": "FlowsJSONDB", "mode": "getAll"}}) or []
+        existing_ids = {f.get("_id") for f in existing if isinstance(f, dict)}
+        for builder in (build_flow_qsv, build_flow_anime, build_flow_4k):
+            flow = builder()
+            fid = flow["_id"]
+            if fid in existing_ids:
+                seeded.append(fid)
+                continue
+            tdarr_req("/api/v2/cruddb", "POST", {
+                "data": {"collection": "FlowsJSONDB", "mode": "insert", "docID": fid, "obj": flow}
+            })
+            log(f"Seeded Tdarr flow: {fid} ({flow['name']})")
+            seeded.append(fid)
+        update_status(flows_seeded=seeded)
+
+
+    def ensure_node_worker_limits(nodes: dict):
+        for nid, ninfo in nodes.items():
+            cur = ninfo.get("workerLimits") or {}
+            if cur == TARGET_WORKER_LIMITS:
+                continue
+            tdarr_req("/api/v2/update-node", "POST", {
+                "data": {"nodeID": nid, "nodeUpdates": {"workerLimits": TARGET_WORKER_LIMITS}}
+            })
+            log(f"Set workerLimits on node {ninfo.get('nodeName', nid)} ({nid}): {TARGET_WORKER_LIMITS}")
+            cur = TARGET_WORKER_LIMITS
+        update_status(tdarr_worker_limits=TARGET_WORKER_LIMITS)
+
+
+    def set_nodes_paused(paused: bool, nodes: dict):
+        changed = False
+        for nid, ninfo in nodes.items():
+            cur_paused = bool(ninfo.get("nodePaused", False))
+            if cur_paused == paused:
+                continue
+            tdarr_req("/api/v2/update-node", "POST", {
+                "data": {"nodeID": nid, "nodeUpdates": {"nodePaused": paused}}
+            })
+            log(f"Set nodePaused={paused} on node {ninfo.get('nodeName', nid)} ({nid})")
+            changed = True
+        update_status(tdarr_nodes_paused=paused)
+        return changed
+
+
+    def ensure_sonarr_tags() -> dict:
+        tags = sonarr_req("/api/v3/tag") or []
+        by_label = {t.get("label", "").lower(): t["id"] for t in tags}
+        for label in DESIRED_TAGS:
+            if label not in by_label:
+                created = sonarr_req("/api/v3/tag", "POST", {"label": label})
+                by_label[label] = created["id"]
+                log(f"Created missing Sonarr tag '{label}' (id={created['id']})")
+        return by_label
+
+
+    def sync_sonarr_tagged_shows():
+        if not SONARR_API_KEY:
+            update_status(sonarr_ok=False, last_error="SONARR_API_KEY not set")
+            return
+        try:
+            tag_ids = ensure_sonarr_tags()
+            series_list = sonarr_req("/api/v3/series") or []
+            update_status(sonarr_ok=True)
+        except Exception as exc:
+            log(f"Warning: Sonarr sync failed: {exc}")
+            update_status(sonarr_ok=False, last_error=f"Sonarr error: {exc}")
+            return
+
+        # Build desired map: lib_id -> (series_title, path, flow_id, profile_label)
+        desired = {}
+        for s in series_list:
+            stags = set(s.get("tags") or [])
+            chosen = None
+            for label, flow_id, profile_label in TAG_TO_PROFILE:
+                if tag_ids.get(label) in stags:
+                    chosen = (label, flow_id, profile_label)
+                    break
+            if not chosen:
+                continue
+            sid = s["id"]
+            lib_id = f"{MANAGED_LIB_PREFIX}{sid}"
+            desired[lib_id] = {
+                "title": s.get("title", f"Series {sid}"),
+                "folder": s.get("path", ""),
+                "tag": chosen[0],
+                "flowId": chosen[1],
+                "profile": chosen[2],
+            }
+
+        existing_libs = tdarr_req("/api/v2/cruddb", "POST", {
+            "data": {"collection": "LibrarySettingsJSONDB", "mode": "getAll"}
+        }) or []
+        by_id = {lib.get("_id"): lib for lib in existing_libs if isinstance(lib, dict)}
+
+        synced_summary = []
+        disabled_summary = []
+
+        for lib_id, spec in sorted(desired.items()):
+            folder = spec["folder"]
+            if not folder or not os.path.isdir(folder):
+                log(f"Warning: series folder missing for '{spec['title']}': {folder}")
+                continue
+            name = f"{spec['title']} [{spec['profile']}]"
+            existing = by_id.get(lib_id)
+            if existing is None:
+                doc = {
+                    "_id": lib_id,
+                    "name": name,
+                    "folder": folder,
+                    "cache": "/temp",
+                    "priority": 0,
+                    "processLibrary": True,
+                    "scanOnStart": True,
+                    "folderWatching": True,
+                    "useFsEvents": False,
+                    "scheduledScanFindNew": True,
+                    "flowId": spec["flowId"],
+                    "flowEnabled": True,
+                    "container": ".mkv",
+                    "containerFilter": "mkv,mp4,mov,m4v,mpg,mpeg,avi,flv,webm,wmv,ts",
+                    "autoAcceptTranscodes": False,
+                }
+                tdarr_req("/api/v2/cruddb", "POST", {
+                    "data": {"collection": "LibrarySettingsJSONDB", "mode": "insert", "docID": lib_id, "obj": doc}
+                })
+                log(f"Created Tdarr library {lib_id}: '{name}' -> {folder} (flow={spec['flowId']})")
+                try:
+                    tdarr_req("/api/v2/scan-files", "POST", {
+                        "data": {"scanConfig": {"dbID": lib_id, "arrayOrPath": [folder], "mode": "scanFindNew"}}
+                    })
+                except Exception as exc:
+                    log(f"Warning: scan-files trigger failed for {lib_id}: {exc}")
+            else:
+                updates = {}
+                if existing.get("name") != name:
+                    updates["name"] = name
+                if existing.get("folder") != folder:
+                    updates["folder"] = folder
+                if existing.get("flowId") != spec["flowId"]:
+                    updates["flowId"] = spec["flowId"]
+                if not existing.get("flowEnabled", False):
+                    updates["flowEnabled"] = True
+                if not existing.get("processLibrary", False):
+                    updates["processLibrary"] = True
+                if updates:
+                    tdarr_req("/api/v2/cruddb", "POST", {
+                        "data": {"collection": "LibrarySettingsJSONDB", "mode": "update", "docID": lib_id, "obj": updates}
+                    })
+                    log(f"Updated Tdarr library {lib_id}: {updates}")
+                    if "processLibrary" in updates or "folder" in updates:
+                        try:
+                            tdarr_req("/api/v2/scan-files", "POST", {
+                                "data": {"scanConfig": {"dbID": lib_id, "arrayOrPath": [folder], "mode": "scanFindNew"}}
+                            })
+                        except Exception as exc:
+                            log(f"Warning: scan-files trigger failed for {lib_id}: {exc}")
+            synced_summary.append({"series": spec["title"], "tag": spec["tag"], "flowId": spec["flowId"], "folder": folder})
+
+        # Non-destructively disable managed libraries whose Sonarr tag was removed
+        for lib_id, lib in by_id.items():
+            if not isinstance(lib_id, str) or not lib_id.startswith(MANAGED_LIB_PREFIX):
+                continue
+            if lib_id not in desired:
+                if lib.get("processLibrary", False):
+                    tdarr_req("/api/v2/cruddb", "POST", {
+                        "data": {"collection": "LibrarySettingsJSONDB", "mode": "update", "docID": lib_id, "obj": {"processLibrary": False}}
+                    })
+                    log(f"Disabled untagged Tdarr library {lib_id} ({lib.get('name')})")
+                disabled_summary.append(lib.get("name", lib_id))
+
+        update_status(synced_shows=synced_summary, disabled_shows=disabled_summary)
+
+
+    def main():
+        signal.signal(signal.SIGTERM, lambda *_: stop_event.set())
+        signal.signal(signal.SIGINT, lambda *_: stop_event.set())
+        start_http_server()
+
+        # Wait for Tdarr API & internal node registration
+        log(f"Waiting for Tdarr at {TDARR_URL} ...")
+        while not stop_event.is_set():
+            try:
+                st = tdarr_req("/api/v2/status")
+                nodes = tdarr_req("/api/v2/get-nodes") or {}
+                if isinstance(st, dict) and st.get("status") == "good" and nodes:
+                    update_status(tdarr_ok=True, tdarr_version=st.get("version"))
+                    log(f"Connected to Tdarr {st.get('version')} ({len(nodes)} node(s) online)")
+                    break
+            except Exception as exc:
+                update_status(tdarr_ok=False, last_error=f"Waiting for Tdarr: {exc}")
+            stop_event.wait(5)
+
+        if stop_event.is_set():
+            return
+
+        # Bootstrap worker limits & flows
+        while not stop_event.is_set():
+            try:
+                nodes = tdarr_req("/api/v2/get-nodes") or {}
+                ensure_node_worker_limits(nodes)
+                ensure_flows()
+                update_status(state="running", last_error=None)
+                break
+            except Exception as exc:
+                log(f"Bootstrap error (retrying): {exc}")
+                update_status(last_error=f"Bootstrap error: {exc}")
+                stop_event.wait(5)
+
+        idle_since = None
+        last_tag_sync = 0.0
+
+        while not stop_event.is_set():
+            now = time.monotonic()
+
+            # 1. Jellyfin playback idle gate
+            is_idle, reason = check_jellyfin_idle()
+            if is_idle:
+                if idle_since is None:
+                    idle_since = now
+                    log(f"Jellyfin is idle; starting {IDLE_COOLDOWN_SEC}s resume cooldown.")
+                idle_secs = int(now - idle_since)
+            else:
+                if idle_since is not None:
+                    log(f"Jellyfin became busy ({reason}); pausing Tdarr nodes.")
+                idle_since = None
+                idle_secs = 0
+            update_status(idle_seconds=idle_secs)
+
+            should_pause = not (is_idle and idle_secs >= IDLE_COOLDOWN_SEC)
+            try:
+                nodes = tdarr_req("/api/v2/get-nodes") or {}
+                if nodes:
+                    ensure_node_worker_limits(nodes)
+                    set_nodes_paused(should_pause, nodes)
+                    update_status(
+                        tdarr_ok=True,
+                        state="paused_jellyfin" if should_pause else "idle_ready",
+                    )
+            except Exception as exc:
+                log(f"Warning: Tdarr node check failed: {exc}")
+                update_status(tdarr_ok=False, last_error=f"Tdarr error: {exc}")
+
+            # 2. Sonarr tag -> per-show library sync
+            if now - last_tag_sync >= TAG_SYNC_INTERVAL_SEC:
+                try:
+                    sync_sonarr_tagged_shows()
+                except Exception as exc:
+                    log(f"Warning: tag sync loop failed: {exc}")
+                    update_status(last_error=f"Tag sync error: {exc}")
+                last_tag_sync = now
+
+            stop_event.wait(JELLYFIN_CHECK_INTERVAL_SEC)
+
+        log("tdarr-controller shutting down cleanly.")
+
+
+    if __name__ == "__main__":
+        main()

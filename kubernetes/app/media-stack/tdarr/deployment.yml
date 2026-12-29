@@ -1,0 +1,214 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tdarr-app
+  namespace: media
+  labels:
+    app: tdarr
+    app.kubernetes.io/part-of: media-stack
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: tdarr
+  template:
+    metadata:
+      labels:
+        app: tdarr
+        app.kubernetes.io/part-of: media-stack
+    spec:
+      automountServiceAccountToken: false
+      # Pin Tdarr to k3s-worker-2 (Intel i7-8700T, 8 vCPU, UHD 630 iGPU with 1 free i915 slot).
+      nodeSelector:
+        kubernetes.io/hostname: k3s-worker-2
+      securityContext:
+        fsGroup: 1000
+        supplementalGroups:
+          - 992
+      containers:
+        - name: tdarr
+          image: ghcr.io/haveagitgat/tdarr:3.14.00
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: TZ
+              value: America/Los_Angeles
+            - name: PUID
+              value: "1000"
+            - name: PGID
+              value: "1000"
+            - name: UMASK_SET
+              value: "002"
+            - name: serverIP
+              value: 0.0.0.0
+            - name: serverPort
+              value: "8266"
+            - name: webUIPort
+              value: "8265"
+            - name: internalNode
+              value: "true"
+            - name: inContainer
+              value: "true"
+            - name: ffmpegVersion
+              value: "7"
+            - name: nodeName
+              value: k3s-worker-2-internal
+          ports:
+            - name: http
+              containerPort: 8265
+              protocol: TCP
+            - name: server
+              containerPort: 8266
+              protocol: TCP
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+              gpu.intel.com/i915: "1"
+            limits:
+              cpu: 4000m
+              memory: 3Gi
+              gpu.intel.com/i915: "1"
+          startupProbe:
+            httpGet:
+              path: /api/v2/status
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /api/v2/status
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /api/v2/status
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: false
+          volumeMounts:
+            - name: tdarr-server
+              mountPath: /app/server
+            - name: tdarr-configs
+              mountPath: /app/configs
+            - name: tdarr-logs
+              mountPath: /app/logs
+            - name: tdarr-cache
+              mountPath: /temp
+              subPath: tdarr-cache
+            - name: media
+              mountPath: /media
+            - name: media2
+              mountPath: /media2
+        - name: tdarr-controller
+          image: python:3.12.9-alpine3.21
+          imagePullPolicy: IfNotPresent
+          command:
+            - python3
+            - -B
+            - -u
+            - /app/controller.py
+          env:
+            - name: TZ
+              value: America/Los_Angeles
+            - name: TDARR_URL
+              value: http://127.0.0.1:8265
+            - name: SONARR_URL
+              value: http://sonarr-svc.media.svc.cluster.local
+            - name: JELLYFIN_URL
+              value: http://jellyfin-svc.media.svc.cluster.local
+            - name: PROMETHEUS_URL
+              value: http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090
+            - name: JELLYFIN_IO_THRESHOLD_BPS
+              value: "262144"
+            - name: IDLE_COOLDOWN_SEC
+              value: "120"
+            - name: TAG_SYNC_INTERVAL_SEC
+              value: "60"
+            - name: JELLYFIN_CHECK_INTERVAL_SEC
+              value: "15"
+            - name: STATUS_PORT
+              value: "8081"
+          envFrom:
+            # Created out-of-band (never committed to Git); provides SONARR_API_KEY, JELLYFIN_API_KEY
+            - secretRef:
+                name: media-mover-secrets
+          ports:
+            - name: controller
+              containerPort: 8081
+              protocol: TCP
+          resources:
+            requests:
+              cpu: 25m
+              memory: 64Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: controller
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: controller
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            timeoutSeconds: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: controller-script
+              mountPath: /app
+              readOnly: true
+            - name: tdarr-configs
+              mountPath: /tdarr-configs
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tdarr-server
+          persistentVolumeClaim:
+            claimName: tdarr-server-local
+        - name: tdarr-configs
+          persistentVolumeClaim:
+            claimName: tdarr-configs-local
+        - name: tdarr-logs
+          persistentVolumeClaim:
+            claimName: tdarr-logs-local
+        - name: tdarr-cache
+          persistentVolumeClaim:
+            claimName: media-staging-pvc
+        - name: media
+          persistentVolumeClaim:
+            claimName: media-nfs-pvc
+        - name: media2
+          persistentVolumeClaim:
+            claimName: media-nfs-2-pvc
+        - name: controller-script
+          configMap:
+            name: tdarr-controller-script
+            defaultMode: 0444
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi

@@ -30,3 +30,8 @@ KSV-0023 kubernetes/core/logging/fluent-bit.yml
 # Jellydash Apache entrypoint starts as UID 0 before dropping workers to www-data via gosu
 KSV-0012 kubernetes/app/media-stack/jellydash/deployment.yml
 KSV-0022 kubernetes/app/media-stack/jellydash/deployment.yml
+
+# Tdarr image uses s6-overlay (starts as UID 0 before dropping workers to PUID/PGID 1000) and writes runtime state
+KSV-0012 kubernetes/app/media-stack/tdarr/deployment.yml
+KSV-0014 kubernetes/app/media-stack/tdarr/deployment.yml
+KSV-0022 kubernetes/app/media-stack/tdarr/deployment.yml

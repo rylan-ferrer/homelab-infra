@@ -67,9 +67,9 @@ spec:
                       out_app.mkdir(parents=True, exist_ok=True)
                       for item in app_dir.rglob("*"):
                           rel = item.relative_to(app_dir)
-                          # Skip volatile logs, backups, WAL/SHM, caches
+                          # Skip volatile logs, backups, WAL/SHM, caches, and Tdarr runtime dirs
                           parts = set(rel.parts)
-                          if parts & {"logs", "Backups", "MediaCover", "cache", "Sentry"}:
+                          if parts & {"logs", "Backups", "MediaCover", "cache", "Sentry", "node_modules", "Plugins", "Tdarr_Node", "temp", "Samples"}:
                               continue
                           if item.name.endswith(("-wal", "-shm", ".log", ".pid")):
                               continue
@@ -108,6 +108,12 @@ spec:
                   mountPath: /configs/bazarr
                 - name: cleanuparr
                   mountPath: /configs/cleanuparr
+                - name: tdarr-server
+                  mountPath: /configs/tdarr-server
+                  readOnly: true
+                - name: tdarr-configs
+                  mountPath: /configs/tdarr-configs
+                  readOnly: true
                 - name: backups
                   mountPath: /backups
                 - name: tmp
@@ -131,6 +137,14 @@ spec:
             - name: cleanuparr
               persistentVolumeClaim:
                 claimName: cleanuparr-config-local
+            - name: tdarr-server
+              persistentVolumeClaim:
+                claimName: tdarr-server-local
+                readOnly: true
+            - name: tdarr-configs
+              persistentVolumeClaim:
+                claimName: tdarr-configs-local
+                readOnly: true
             - name: backups
               persistentVolumeClaim:
                 claimName: media-config-backups

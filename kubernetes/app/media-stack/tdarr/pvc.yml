@@ -1,0 +1,50 @@
+# Config/state/log volumes on local-path SSD on k3s-worker-2 (4 GiB total).
+# Transcode scratch & Staging/Manual Accept cache uses media-staging-pvc
+# (subPath: tdarr-cache on node1 SSD-backed NFS, ~94 GiB free).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: tdarr-server-local
+  namespace: media
+  labels:
+    app: tdarr
+    app.kubernetes.io/part-of: media-stack
+spec:
+  storageClassName: local-path
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: tdarr-configs-local
+  namespace: media
+  labels:
+    app: tdarr
+    app.kubernetes.io/part-of: media-stack
+spec:
+  storageClassName: local-path
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: tdarr-logs-local
+  namespace: media
+  labels:
+    app: tdarr
+    app.kubernetes.io/part-of: media-stack
+spec:
+  storageClassName: local-path
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi

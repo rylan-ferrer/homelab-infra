@@ -36,5 +36,9 @@ resources:
   - playlist-shuffler/configmap.yml
   - playlist-shuffler/deployment.yml
   - playlist-shuffler/service.yml
+  - tdarr/pvc.yml
+  - tdarr/configmap.yml
+  - tdarr/deployment.yml
+  - tdarr/service.yml
   - arr-config-job.yml
   - backup-cronjob.yml
